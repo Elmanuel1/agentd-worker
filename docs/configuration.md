@@ -29,7 +29,7 @@ so leave no spaces around its commas. Start-up names the first setting it cannot
 | `AGENTD_SANDBOX_IMAGE` | required | the sandbox image (`image/sandbox`) |
 | `AGENTD_TOOL_IMAGE` | required | agentd-worker's own image, which runs fetch and the sidecar |
 | `AGENTD_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | where metrics go; empty exports none. Every `OTEL_*` variable applies. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | where metrics go, or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`; with both empty, none are exported. Every `OTEL_*` variable applies. |
 
 The Docker adapter reads `AGENTD_DOCKER_NETWORK` (required: the network sandboxes join, from which
 they reach agentd and the controller), `AGENTD_DOCKER_RUNTIME` (default `runsc`; the controller
