@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -13,9 +14,14 @@ import (
 // and the relay asks for no new token.
 func TestOrigin401PassesThrough(t *testing.T) {
 	r := newRig(t, true)
-	req, _ := http.NewRequest(http.MethodGet, "http://plain.example.test/origin-401", nil)
-	if status, _ := r.send(t, req); status != http.StatusUnauthorized {
-		t.Errorf("GET: status %d; want the origin's 401", status)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: r.relay})}}
+	resp, err := client.Get("http://plain.example.test/origin-401")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Basic realm="origin"` {
+		t.Errorf("GET: status %d, challenge %q; want the origin's 401 and its challenge", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
 	}
 	if n := r.tokens.calls.Load(); n != 1 {
 		t.Errorf("token fetches: %d; want 1", n)

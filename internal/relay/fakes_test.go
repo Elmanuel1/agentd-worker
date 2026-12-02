@@ -78,6 +78,9 @@ func (p *pairProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	if status != 0 {
 		w.Header().Set("X-Iron-Proxy-Error", "tenant_token_invalid")
+		if status == http.StatusUnauthorized {
+			w.Header().Set("X-Iron-Proxy-Error", "tenant_token_expired")
+		}
 		w.WriteHeader(status)
 		return
 	}
