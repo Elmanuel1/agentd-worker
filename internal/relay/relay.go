@@ -17,6 +17,10 @@ import (
 
 var handshakeTimeout = 30 * time.Second
 
+// responseHeaderTimeout bounds the wait for an absolute-form response's headers, which include the
+// origin's own time to answer, so it is longer than the handshake; the body streams unbounded.
+var responseHeaderTimeout = 2 * time.Minute
+
 // Handler forwards CONNECT and absolute-form http requests to the pair proxy. With no Tokens it
 // forwards without a Bearer header.
 type Handler struct {
@@ -30,10 +34,11 @@ type Handler struct {
 func New(upstream string, tokens *Tokens, log *slog.Logger) *Handler {
 	h := &Handler{upstream: upstream, tokens: tokens, log: log, dialer: net.Dialer{Timeout: handshakeTimeout}}
 	base := &http.Transport{
-		Proxy:               http.ProxyURL(&url.URL{Scheme: "http", Host: upstream}),
-		DialContext:         h.dialer.DialContext,
-		DisableCompression:  true,
-		TLSHandshakeTimeout: handshakeTimeout,
+		Proxy:                 http.ProxyURL(&url.URL{Scheme: "http", Host: upstream}),
+		DialContext:           h.dialer.DialContext,
+		DisableCompression:    true,
+		TLSHandshakeTimeout:   handshakeTimeout,
+		ResponseHeaderTimeout: responseHeaderTimeout,
 	}
 	h.http = &httputil.ReverseProxy{
 		// The client's Proxy-Authorization is a hop-by-hop header the reverse proxy drops; the

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -130,5 +131,23 @@ func TestCancelledRequestEnds(t *testing.T) {
 				t.Errorf("a cancelled request logged %q; want no WARN", logs.String())
 			}
 		})
+	}
+}
+
+// A pair proxy that takes an absolute-form request and never sends headers gets the relay's 502
+// once the header wait ends.
+func TestStalledResponseHeadersAnswer502(t *testing.T) {
+	responseHeaderTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { responseHeaderTimeout = 2 * time.Minute })
+	rs := httptest.NewServer(New(stalledProxy(t, ""), nil, discard))
+	t.Cleanup(rs.Close)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: rs.Listener.Addr().String()})}}
+	resp, err := client.Get("http://plain.example.test/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("GET: status %d; want the relay's 502", resp.StatusCode)
 	}
 }
