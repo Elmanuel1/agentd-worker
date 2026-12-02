@@ -19,17 +19,22 @@ pointed at agentd. agentd-worker adds the sandbox image, the egress rules, the n
    Then install the Agent Sandbox controller the chart creates its sandboxes through, with its
    extensions, from release v1.0.1, the one Anthropic's recipe runs on: `kubectl apply -f` that
    release's `sandbox.yaml` and `extensions.yaml`, with the controller's image pinned by digest.
-2. **Images.** Build `image/sandbox` with the proxy's address and CA for our cloud
-   (`--build-arg AGENTD_PROXY_URL=... --build-arg AGENTD_CLOUD=1 --build-context proxy-ca=<dir>`),
-   or without them for a self-hosted environment. Push it to your registry as `agentd-sandbox`, and
-   mirror Anthropic's `cma-dispatcher` beside it by digest: the chart pulls both from one registry.
+2. **Images.** Build `image/sandbox/Dockerfile` from the repository root. For our cloud, give it
+   the root CA that signs the proxies' interception certificates and the egress proxy controller's
+   certificate, and the controller's session token URL (`--build-arg AGENTD_CLOUD=1
+   --build-arg AGENTD_SESSION_TOKEN_URL=https://<controller>:8443/v1/session-tokens
+   --build-context proxy-ca=<dir>`); build it without them for a self-hosted environment. Without
+   the token URL the relay forwards with no session token, which a proxy without tenancy accepts.
+   Push it to your registry as `agentd-sandbox`, and mirror Anthropic's `cma-dispatcher` beside it
+   by digest: the chart pulls both from one registry.
 3. **Secret.** In namespace `cma`, create `cma-environment` with `ANTHROPIC_BASE_URL` (agentd),
    `ANTHROPIC_ENVIRONMENT_ID` and `ANTHROPIC_ENVIRONMENT_KEY`. For our cloud the id is `runtime`
    and the key is agentd's runtime key; for a self-hosted environment, its id and environment key.
    Then the dispatcher's TLS Secret and CA ConfigMap, as the chart's README describes.
-4. **Egress.** Apply `deploy/eks/networkpolicy-proxy.yaml`, so sandboxes reach the proxy, and
-   `deploy/eks/cilium-egress.yaml` with agentd's CIDR, so they reach nothing else in public. Both
-   go in before the chart, so no sandbox runs before they hold.
+4. **Egress.** Apply `deploy/eks/networkpolicy-proxy.yaml`, so sandboxes reach the pair proxies on
+   8080 and the controller's token port 8443, and `deploy/eks/cilium-egress.yaml` with agentd's
+   CIDR, so they reach nothing else in public. Both go in before the chart, so no sandbox runs
+   before they hold.
 5. **Chart.** Install it with `deploy/eks/values.yaml`, setting `image.registry`, both digests and
    `egress.cmaServer.cidr` to agentd's address.
 6. **Reaper.** Apply `deploy/eks/reaper.yaml` with agentd-worker's image. It reads the same Secret,

@@ -1,7 +1,7 @@
 #!/bin/sh
 # agentd's wrapper, at cma-sandbox-worker's path. It waits for the work item the fetch container
 # leaves in /run/cma, exports the work secret's environment_variables (ant does not), points
-# tools at the egress proxy when the image was built with one, stages a cloud session's files,
+# tools at the relay to the pair proxy when the secret names one, stages a cloud session's files,
 # then execs Anthropic's script, which runs ant. POSIX sh so it runs under busybox.
 set -eu
 
@@ -10,6 +10,8 @@ WORK_ITEM_DIR="$SHARED_DIR/work-item"
 ANTHROPIC_WORKER="${AGENTD_ANTHROPIC_WORKER:-/usr/local/bin/cma-sandbox-worker-anthropic}"
 PROXY_CA="${AGENTD_PROXY_CA:-/usr/local/share/agentd/proxy-ca.crt}"
 SYSTEM_CA="${AGENTD_SYSTEM_CA:-/etc/ssl/certs/ca-certificates.crt}"
+RELAY="${AGENTD_RELAY:-/usr/local/bin/agentd-relay}"
+RELAY_ADDR=127.0.0.1:3128
 
 until [ -r "$WORK_ITEM_DIR/secret" ]; do sleep 1; done
 
@@ -31,18 +33,23 @@ eval "$exports"
 base_url="$(cat "$WORK_ITEM_DIR/base_url")"
 agentd_host="$(printf '%s' "$base_url" | sed -E 's#^[a-z]+://##; s#[/:].*$##')"
 
-if [ -n "${AGENTD_PROXY_URL:-}" ]; then
-	session="$(cat "$WORK_ITEM_DIR/session_id")"
-	token="$(payload | jq -r '.sessions_token | @uri')"
-	scheme="${AGENTD_PROXY_URL%%://*}"
-	proxy="$scheme://$session:$token@${AGENTD_PROXY_URL#*://}"
-	export HTTPS_PROXY="$proxy" HTTP_PROXY="$proxy" https_proxy="$proxy" http_proxy="$proxy"
+# A cloud session's secret names its pair proxy in HTTPS_PROXY (agentd D63). Tools reach it through
+# the relay, which adds the session token tools cannot send (W6). The worker starts only once a
+# CONNECT through the relay gets the proxy's answer, so a waking proxy delays the first turn
+# rather than failing it; past the wait the sandbox fails closed (EPC-24).
+if [ -n "${HTTPS_PROXY:-}" ]; then
+	"$RELAY" serve -listen "$RELAY_ADDR" -upstream "$HTTPS_PROXY" -work-item "$WORK_ITEM_DIR" \
+		-token-url "${AGENTD_SESSION_TOKEN_URL:-}" -ca "$PROXY_CA" &
+	relay="http://$RELAY_ADDR"
+	export HTTPS_PROXY="$relay" HTTP_PROXY="$relay" https_proxy="$relay" http_proxy="$relay"
 	export NO_PROXY="$agentd_host" no_proxy="$agentd_host"
 	if [ -s "$PROXY_CA" ]; then
 		bundle="$(mktemp)"
 		cat "$SYSTEM_CA" "$PROXY_CA" > "$bundle"
 		export SSL_CERT_FILE="$bundle" CURL_CA_BUNDLE="$bundle" REQUESTS_CA_BUNDLE="$bundle" NODE_EXTRA_CA_CERTS="$PROXY_CA"
 	fi
+	"$RELAY" wait -relay "$RELAY_ADDR" -target "${AGENTD_PROXY_PROBE:-api.anthropic.com:443}" \
+		-timeout "${AGENTD_PROXY_WAIT_SECONDS:-120}s"
 fi
 
 # As live's cloud mounts them: a file's mount_path is under /mnt/session/uploads ("/data.csv" lands

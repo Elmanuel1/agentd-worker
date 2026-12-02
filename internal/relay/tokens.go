@@ -1,0 +1,101 @@
+// Package relay is a sandbox's local proxy (W6). Tools send only Basic from HTTPS_PROXY, so the
+// relay trades the session's work token for a short-lived session token at the egress proxy
+// controller and forwards each CONNECT and absolute-form request to the pair proxy with
+// Proxy-Authorization: Bearer of that token.
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ErrNoToken means the relay holds no valid session token, so it refuses with 407.
+var ErrNoToken = errors.New("no valid session token")
+
+// Tokens gets the session token from the controller's token URL with Basic of the session id and
+// work token, and renews it at half its life. Its methods are safe for concurrent use.
+type Tokens struct {
+	URL       string
+	Session   string
+	WorkToken string
+	Client    *http.Client
+	Now       func() time.Time
+
+	mu      sync.Mutex
+	token   string
+	renewAt time.Time
+	expires time.Time
+}
+
+// Get returns the current token, renewing it once half its life has passed. A failed renewal
+// keeps the old token until it expires.
+func (t *Tokens) Get(ctx context.Context) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.Now()
+	if t.token != "" && now.Before(t.renewAt) {
+		return t.token, nil
+	}
+	err := t.fetch(ctx, now)
+	if err != nil && (t.token == "" || !now.Before(t.expires)) {
+		t.token = ""
+		return "", err
+	}
+	return t.token, nil
+}
+
+// Renew replaces a token the proxy refused, unless another request has already replaced it.
+// On failure the relay holds no token.
+func (t *Tokens) Renew(ctx context.Context, refused string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.Now()
+	if t.token != "" && t.token != refused && now.Before(t.expires) {
+		return t.token, nil
+	}
+	if err := t.fetch(ctx, now); err != nil {
+		t.token = ""
+		return "", err
+	}
+	return t.token, nil
+}
+
+// tokenResponse is RFC 8693's token exchange response (section 2.2.1).
+type tokenResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int64  `json:"expires_in"`
+}
+
+func (t *Tokens) fetch(ctx context.Context, now time.Time) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNoToken, err)
+	}
+	req.SetBasicAuth(t.Session, t.WorkToken)
+	resp, err := t.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNoToken, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: the token endpoint answered %s", ErrNoToken, resp.Status)
+	}
+	var body tokenResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); err != nil {
+		return fmt.Errorf("%w: reading the token response: %v", ErrNoToken, err)
+	}
+	if body.AccessToken == "" || !strings.EqualFold(body.TokenType, "Bearer") || body.ExpiresIn <= 0 {
+		return fmt.Errorf("%w: the token response has no Bearer token with a positive expires_in", ErrNoToken)
+	}
+	life := time.Duration(body.ExpiresIn) * time.Second
+	t.token, t.expires, t.renewAt = body.AccessToken, now.Add(life), now.Add(life/2)
+	return nil
+}

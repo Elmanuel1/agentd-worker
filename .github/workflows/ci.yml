@@ -30,7 +30,7 @@ jobs:
           long=$(git ls-files | grep -v -e '^go.sum$' -e '\.lock\.hcl$' -e '^\.specs/' -e '^e2e/model.json$' \
             | xargs wc -l | awk '$2 != "total" && $1 > 200')
           test -z "$long" || { echo "$long"; exit 1; }
-      - name: The wrapper exports the secret's variables and sets the proxy only when built with one
+      - name: The wrapper exports the secret's variables and points tools at the relay when the secret names a proxy
         run: sh image/sandbox/wrapper_test.sh
 
   images:
@@ -55,10 +55,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=controller
       - uses: docker/build-push-action@v6
         with:
-          context: image/sandbox
+          context: .
+          file: image/sandbox/Dockerfile
           load: true
           tags: agentd-sandbox:ci
-      - name: The sandbox image is Anthropic's, pinned, plus the CA and the wrapper
+      - name: The sandbox image is Anthropic's, pinned, plus the CA, the relay and the wrapper
         run: image/sandbox/check.sh agentd-sandbox:ci
       - name: The Docker adapter passes the launcher suite under runc
         run: |

@@ -1,0 +1,8 @@
+*
+!go.mod
+!go.sum
+!cmd/agentd-relay
+!internal/relay
+!image/sandbox
+internal/relay/*_test.go
+image/sandbox/*_test.sh

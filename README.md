@@ -12,7 +12,7 @@ run in a sandbox of its own, which holds the session's work token and never an e
 
 ```sh
 docker build -f image/controller/Dockerfile -t agentd-worker .
-docker build -t agentd-sandbox image/sandbox
+docker build -f image/sandbox/Dockerfile -t agentd-sandbox .
 docker network create agentd-sandboxes
 ```
 
