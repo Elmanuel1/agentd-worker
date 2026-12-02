@@ -48,7 +48,7 @@ func (t *Tokens) Get(ctx context.Context) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.Now()
-	if t.token != "" && now.Before(t.renewAt) {
+	if t.token != "" && now.Before(t.renewAt) && now.Before(t.expires) {
 		return t.token, nil
 	}
 	err := t.fetch(ctx, now)

@@ -88,3 +88,21 @@ func TestWaitFailsWhenNothingListens(t *testing.T) {
 		t.Error("probe of a closed port: no error")
 	}
 }
+
+// A renewal that fails just before expiry never stretches the token past it.
+func TestFailedRenewalNearExpiryAnswers407AtExpiry(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t)
+	r.tokens.fail.Store(true)
+	r.clock.add(59*time.Minute + 50*time.Second)
+	if status, _, _ := r.connect(t); status != http.StatusOK {
+		t.Errorf("CONNECT 10 s before expiry: status %d; want 200 on the old token", status)
+	}
+	r.clock.add(15 * time.Second)
+	if status, _, _ := r.connect(t); status != http.StatusProxyAuthRequired {
+		t.Errorf("CONNECT past expiry: status %d; want the relay's 407", status)
+	}
+	if got := r.proxy.seen(); len(got) != 2 {
+		t.Errorf("the proxy saw %q; want two requests, none past expiry", got)
+	}
+}

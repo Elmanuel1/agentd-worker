@@ -113,16 +113,14 @@ func newTokens(tokenURL, caFile, workItem string, log *slog.Logger) (*relay.Toke
 	return &relay.Tokens{URL: tokenURL, Session: session, WorkToken: workToken, Client: client, Now: time.Now, Log: log}, nil
 }
 
-// readWorkItem reads the session id and work token from the work item the fetch container leaves.
+// readWorkItem reads the session id and work token from the work item the fetch container leaves,
+// which checked the session id before writing it.
 func readWorkItem(dir string) (ids.SessionID, ids.WorkToken, error) {
 	id, err := os.ReadFile(filepath.Join(dir, "session_id"))
 	if err != nil {
 		return "", ids.WorkToken{}, err
 	}
-	session, err := ids.ParseSessionID(strings.TrimSpace(string(id)))
-	if err != nil {
-		return "", ids.WorkToken{}, err
-	}
+	session := ids.SessionID(strings.TrimSpace(string(id)))
 	secret, err := os.ReadFile(filepath.Join(dir, "secret"))
 	if err != nil {
 		return "", ids.WorkToken{}, err

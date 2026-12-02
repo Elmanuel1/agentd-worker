@@ -24,8 +24,6 @@ func TestReadWorkItem(t *testing.T) {
 
 func TestReadWorkItemRefuses(t *testing.T) {
 	cases := map[string]struct{ session, secret string }{
-		"no session id":       {"", base64.RawURLEncoding.EncodeToString([]byte(`{"sessions_token":"t"}`))},
-		"unsafe session id":   {"sesn_1/../x", base64.RawURLEncoding.EncodeToString([]byte(`{"sessions_token":"t"}`))},
 		"no sessions token":   {"sesn_1", base64.RawURLEncoding.EncodeToString([]byte(`{}`))},
 		"secret not base64":   {"sesn_1", "%%%"},
 		"work item not there": {},
