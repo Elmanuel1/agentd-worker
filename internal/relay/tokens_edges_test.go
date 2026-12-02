@@ -1,7 +1,9 @@
 package relay
 
 import (
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ func TestUnusableTokenAnswersGive407(t *testing.T) {
 
 // With no token, each request asks the endpoint again, so the relay recovers as soon as the
 // endpoint does.
-func TestUnreachableTokenEndpointRecovers(t *testing.T) {
+func TestFailingTokenEndpointRecovers(t *testing.T) {
 	r := newRig(t, true)
 	r.tokens.fail.Store(true)
 	for range 2 {
@@ -77,5 +79,29 @@ func TestMalformedTokenIsRenewedOnce(t *testing.T) {
 	}
 	if got, want := r.proxy.seen(), []string{"Bearer tok-1", "Bearer tok-2"}; !slices.Equal(got, want) {
 		t.Errorf("the proxy saw %q; want %q", got, want)
+	}
+}
+
+// A token endpoint that refuses connections leaves the relay with no token: 407, nothing upstream.
+func TestUnreachableTokenEndpointAnswers407(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://" + ln.Addr().String()
+	_ = ln.Close()
+	r := newRig(t, false)
+	tokens := &Tokens{URL: closed, Session: "sesn_1", WorkToken: workToken(t), Client: &http.Client{}, Now: r.clock.Now, Log: discard}
+	rs := httptest.NewServer(New(r.up.Listener.Addr().String(), tokens, discard))
+	t.Cleanup(rs.Close)
+	r.relay = rs.Listener.Addr().String()
+	if status, _, _ := r.connect(t); status != http.StatusProxyAuthRequired {
+		t.Errorf("CONNECT: status %d; want the relay's 407", status)
+	}
+	if status, _ := r.get(t); status != http.StatusProxyAuthRequired {
+		t.Errorf("GET: status %d; want the relay's 407", status)
+	}
+	if got := r.proxy.seen(); len(got) != 0 {
+		t.Errorf("the proxy saw %q; want nothing", got)
 	}
 }
