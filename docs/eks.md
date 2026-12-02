@@ -46,3 +46,10 @@ sandbox holds one.
 **Known gap: DNS.** Sandboxes reach the cluster's DNS, which resolves any name, and a lookup can
 carry data in the name it asks for. Cilium's deny rules match addresses, not names, so they leave
 DNS open. Closing it takes a Cilium DNS policy that answers only for agentd's and the proxy's names.
+
+**Known gap: the hop to the pair proxy is cleartext.** Stock iron-proxy's tunnel listener has no
+TLS, so the relay sends the `CONNECT` and its `Proxy-Authorization: Bearer` session token to the
+pair proxy over plain TCP on the pod network. The tunnelled traffic itself is TLS end to end. The
+token lives an hour, names one session and works only on its own pair's proxy (`aud`), so a
+reader of the pod network can act as that session there until it expires. Closing it takes
+encryption at the network layer, such as Cilium transparent encryption (WireGuard) between nodes.

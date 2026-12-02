@@ -1,7 +1,7 @@
 #!/bin/sh
 # agentd's wrapper, at cma-sandbox-worker's path. It waits for the work item the fetch container
 # leaves in /run/cma, exports the work secret's environment_variables (ant does not), points
-# tools at the relay to the pair proxy when the secret names one, stages a cloud session's files,
+# a cloud session's tools at the relay to its pair proxy, stages a cloud session's files,
 # then execs Anthropic's script, which runs ant. POSIX sh so it runs under busybox.
 set -eu
 
@@ -36,18 +36,21 @@ agentd_host="$(printf '%s' "$base_url" | sed -E 's#^[a-z]+://##; s#[/:].*$##')"
 # A cloud session's secret names its pair proxy in HTTPS_PROXY (agentd D63). Tools reach it through
 # the relay, which adds the session token tools cannot send (W6). The worker starts only once a
 # CONNECT through the relay gets the proxy's answer, so a waking proxy delays the first turn
-# rather than failing it; past the wait the sandbox fails closed (EPC-24).
-if [ -n "${HTTPS_PROXY:-}" ]; then
+# rather than failing it; past the wait the sandbox fails closed (EPC-24). A self-hosted image
+# leaves the session's own proxy settings alone.
+trust_proxy_ca() {
+	[ -s "$PROXY_CA" ] || return 0
+	bundle="$(mktemp)"
+	cat "$SYSTEM_CA" "$PROXY_CA" > "$bundle"
+	export SSL_CERT_FILE="$bundle" CURL_CA_BUNDLE="$bundle" REQUESTS_CA_BUNDLE="$bundle" NODE_EXTRA_CA_CERTS="$PROXY_CA"
+}
+if [ -n "${AGENTD_CLOUD:-}" ] && [ -n "${HTTPS_PROXY:-}" ]; then
 	"$RELAY" serve -listen "$RELAY_ADDR" -upstream "$HTTPS_PROXY" -work-item "$WORK_ITEM_DIR" \
 		-token-url "${AGENTD_SESSION_TOKEN_URL:-}" -ca "$PROXY_CA" &
 	relay="http://$RELAY_ADDR"
 	export HTTPS_PROXY="$relay" HTTP_PROXY="$relay" https_proxy="$relay" http_proxy="$relay"
 	export NO_PROXY="$agentd_host" no_proxy="$agentd_host"
-	if [ -s "$PROXY_CA" ]; then
-		bundle="$(mktemp)"
-		cat "$SYSTEM_CA" "$PROXY_CA" > "$bundle"
-		export SSL_CERT_FILE="$bundle" CURL_CA_BUNDLE="$bundle" REQUESTS_CA_BUNDLE="$bundle" NODE_EXTRA_CA_CERTS="$PROXY_CA"
-	fi
+	trust_proxy_ca
 	"$RELAY" wait -relay "$RELAY_ADDR" -target "${AGENTD_PROXY_PROBE:-api.anthropic.com:443}" \
 		-timeout "${AGENTD_PROXY_WAIT_SECONDS:-120}s"
 fi

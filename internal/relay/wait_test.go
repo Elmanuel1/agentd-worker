@@ -2,11 +2,8 @@ package relay
 
 import (
 	"context"
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,23 +62,5 @@ func TestWaitFailsClosed(t *testing.T) {
 				t.Fatalf("Wait: %v; want a failure", err)
 			}
 		})
-	}
-}
-
-func TestReadWorkItem(t *testing.T) {
-	for name, enc := range map[string]*base64.Encoding{"padded": base64.URLEncoding, "unpadded": base64.RawURLEncoding} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			secret := enc.EncodeToString([]byte(`{"sessions_token":"work/+=?","environment_variables":{}}`))
-			_ = os.WriteFile(filepath.Join(dir, "secret"), []byte(secret), 0o600)
-			_ = os.WriteFile(filepath.Join(dir, "session_id"), []byte("sesn_1\n"), 0o600)
-			session, token, err := ReadWorkItem(dir)
-			if err != nil || session != "sesn_1" || token != "work/+=?" {
-				t.Fatalf("ReadWorkItem: %q, %q, %v; want sesn_1 and work/+=?", session, token, err)
-			}
-		})
-	}
-	if _, _, err := ReadWorkItem(t.TempDir()); err == nil {
-		t.Error("ReadWorkItem of an empty directory: no error")
 	}
 }

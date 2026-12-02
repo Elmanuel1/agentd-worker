@@ -10,23 +10,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Elmanuel1/agentd-worker/internal/ids"
 )
 
-// ErrNoToken means the relay holds no valid session token, so it refuses with 407.
-var ErrNoToken = errors.New("no valid session token")
+// ErrNoSessionToken means the relay holds no valid session token, so it refuses with 407.
+var ErrNoSessionToken = errors.New("no valid session token")
+
+// retryAfter spaces renewals after one fails while the old token is still valid, so requests keep
+// using it instead of each waiting on the token endpoint.
+const retryAfter = 30 * time.Second
 
 // Tokens gets the session token from the controller's token URL with Basic of the session id and
 // work token, and renews it at half its life. Its methods are safe for concurrent use.
 type Tokens struct {
 	URL       string
-	Session   string
-	WorkToken string
+	Session   ids.SessionID
+	WorkToken ids.WorkToken
 	Client    *http.Client
 	Now       func() time.Time
+	Log       *slog.Logger
 
 	mu      sync.Mutex
 	token   string
@@ -35,7 +43,7 @@ type Tokens struct {
 }
 
 // Get returns the current token, renewing it once half its life has passed. A failed renewal
-// keeps the old token until it expires.
+// keeps the old token until it expires and is retried after retryAfter.
 func (t *Tokens) Get(ctx context.Context) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -44,10 +52,15 @@ func (t *Tokens) Get(ctx context.Context) (string, error) {
 		return t.token, nil
 	}
 	err := t.fetch(ctx, now)
-	if err != nil && (t.token == "" || !now.Before(t.expires)) {
+	if err == nil {
+		return t.token, nil
+	}
+	if t.token == "" || !now.Before(t.expires) {
 		t.token = ""
 		return "", err
 	}
+	t.Log.Warn("renewing the session token failed; keeping the current one", "expires", t.expires, "error", err)
+	t.renewAt = now.Add(retryAfter)
 	return t.token, nil
 }
 
@@ -77,23 +90,23 @@ type tokenResponse struct {
 func (t *Tokens) fetch(ctx context.Context, now time.Time) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, nil)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNoToken, err)
+		return fmt.Errorf("%w: %w", ErrNoSessionToken, err)
 	}
-	req.SetBasicAuth(t.Session, t.WorkToken)
+	req.SetBasicAuth(string(t.Session), t.WorkToken.Reveal())
 	resp, err := t.Client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNoToken, err)
+		return fmt.Errorf("%w: %w", ErrNoSessionToken, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: the token endpoint answered %s", ErrNoToken, resp.Status)
+		return fmt.Errorf("%w: the token endpoint answered %s", ErrNoSessionToken, resp.Status)
 	}
 	var body tokenResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); err != nil {
-		return fmt.Errorf("%w: reading the token response: %v", ErrNoToken, err)
+		return fmt.Errorf("%w: reading the token response: %w", ErrNoSessionToken, err)
 	}
 	if body.AccessToken == "" || !strings.EqualFold(body.TokenType, "Bearer") || body.ExpiresIn <= 0 {
-		return fmt.Errorf("%w: the token response has no Bearer token with a positive expires_in", ErrNoToken)
+		return fmt.Errorf("%w: the token response has no Bearer token with a positive expires_in", ErrNoSessionToken)
 	}
 	life := time.Duration(body.ExpiresIn) * time.Second
 	t.token, t.expires, t.renewAt = body.AccessToken, now.Add(life), now.Add(life/2)

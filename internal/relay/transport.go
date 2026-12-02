@@ -37,12 +37,12 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (t *bearerTransport) send(req *http.Request, token string) (*http.Response, error) {
 	out := req.Clone(req.Context())
+	var err error
 	if req.GetBody != nil {
-		body, err := req.GetBody()
-		if err != nil {
-			return nil, err
-		}
-		out.Body = body
+		out.Body, err = req.GetBody()
+	}
+	if err != nil {
+		return nil, err
 	}
 	out.Header.Set("Proxy-Authorization", "Bearer "+token)
 	return t.base.RoundTrip(out)

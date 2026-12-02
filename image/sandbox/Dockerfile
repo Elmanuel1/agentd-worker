@@ -23,6 +23,7 @@ ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/agentd-relay cmd/agentd-relay
+COPY internal/ids internal/ids
 COPY internal/relay internal/relay
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=-s -o /out/agentd-relay ./cmd/agentd-relay

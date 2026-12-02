@@ -24,9 +24,26 @@ exit 0
 RELAY
 chmod +x "$tmp/fake-worker" "$tmp/fake-relay"
 printf 'CA\n' > "$tmp/ca.crt"
+# agentd's session and files API, for a cloud session's file staging (IM-5).
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/curl" <<'CURL'
+#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+[ -n "${FAIL_CURL:-}" ] && exit 22
+case "$url" in
+*/v1/sessions/*) printf '%s' '{"resources":[{"type":"file","file_id":"file_a","mount_path":"/data.csv"},{"type":"file","file_id":"file_b"},{"type":"memory_store"}]}' > "$out" ;;
+*/v1/files/*/content) printf 'content of %s' "$url" > "$out" ;;
+esac
+CURL
+chmod +x "$tmp/bin/curl"
 
 run() {
-	env -i PATH="$PATH" CMA_SHARED_DIR="$tmp/run" AGENTD_ANTHROPIC_WORKER="$tmp/fake-worker" AGENTD_RELAY="$tmp/fake-relay" AGENTD_PROXY_CA="$tmp/ca.crt" AGENTD_SYSTEM_CA="$tmp/ca.crt" "$@" sh "$here/wrapper.sh"
+	env -i PATH="$tmp/bin:$PATH" CMA_SHARED_DIR="$tmp/run" AGENTD_ANTHROPIC_WORKER="$tmp/fake-worker" AGENTD_RELAY="$tmp/fake-relay" AGENTD_PROXY_CA="$tmp/ca.crt" AGENTD_SYSTEM_CA="$tmp/ca.crt" "$@" sh "$here/wrapper.sh"
+}
+# The cloud image, with a fresh uploads directory for each run's staged files.
+cloud() {
+	run AGENTD_CLOUD=1 AGENTD_UPLOADS_DIR="$(mktemp -d "$tmp/uploads.XXXXXX")" "$@"
 }
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -40,9 +57,15 @@ echo "$out" | grep -qi '_proxy=' && fail "proxy set though the secret names none
 [ -e "$tmp/relay.serve" ] && fail "the relay started though the secret names no proxy"
 echo "$out" | grep -qx 'KUBERNETES_SERVICE_HOST=169.254.169.254' || fail "the isolation probe has no stand-in host"
 
-# W1, IM-4: the secret's HTTPS_PROXY is the pair proxy; tools reach it through the relay.
+# A self-hosted image leaves a session's own proxy setting as it is.
 write_secret '"HTTPS_PROXY":"http://proxy-env-a.ws-b:8080",'
-out="$(run AGENTD_SESSION_TOKEN_URL=https://ctl.agentd:8443/v1/session-tokens)"
+out="$(run)"
+echo "$out" | grep -qx 'HTTPS_PROXY=http://proxy-env-a.ws-b:8080' || fail "a self-hosted session's HTTPS_PROXY was changed"
+echo "$out" | grep -qi '^no_proxy=' && fail "a self-hosted session got NO_PROXY"
+[ -e "$tmp/relay.serve" ] && fail "the relay started in a self-hosted image"
+
+# W1, IM-4: in the cloud image the secret's HTTPS_PROXY is the pair proxy, reached through the relay.
+out="$(cloud AGENTD_SESSION_TOKEN_URL=https://ctl.agentd:8443/v1/session-tokens)"
 for v in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do
 	echo "$out" | grep -qx "$v=http://127.0.0.1:3128" || fail "$v is not the relay"
 done
@@ -55,23 +78,11 @@ grep -qx -- "serve -listen 127.0.0.1:3128 -upstream http://proxy-env-a.ws-b:8080
 	fail "the relay was not started on the secret's proxy and the work item: $(cat "$tmp/relay.serve")"
 grep -qx -- 'wait -relay 127.0.0.1:3128 -target api.anthropic.com:443 -timeout 120s' "$tmp/relay.wait" ||
 	fail "the wrapper did not wait 120 s for a CONNECT through the relay: $(cat "$tmp/relay.wait")"
-run AGENTD_PROXY_WAIT_SECONDS=30 > /dev/null
+cloud AGENTD_PROXY_WAIT_SECONDS=30 > /dev/null
 tail -n 1 "$tmp/relay.wait" | grep -q -- '-timeout 30s$' || fail "AGENTD_PROXY_WAIT_SECONDS does not set the wait"
-if run FAIL_WAIT=1 2>/dev/null | grep -q '^GITHUB_TOKEN='; then fail "the worker started though no CONNECT got through"; fi
+if cloud FAIL_WAIT=1 2>/dev/null | grep -q '^GITHUB_TOKEN='; then fail "the worker started though no CONNECT got through"; fi
 write_secret ''
 # IM-5: a cloud session's files land under the uploads directory, read-only, where live puts them.
-mkdir -p "$tmp/bin"
-cat > "$tmp/bin/curl" <<'CURL'
-#!/bin/sh
-out=""; url=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
-[ -n "${FAIL_CURL:-}" ] && exit 22
-case "$url" in
-*/v1/sessions/*) printf '%s' '{"resources":[{"type":"file","file_id":"file_a","mount_path":"/data.csv"},{"type":"file","file_id":"file_b"},{"type":"memory_store"}]}' > "$out" ;;
-*/v1/files/*/content) printf 'content of %s' "$url" > "$out" ;;
-esac
-CURL
-chmod +x "$tmp/bin/curl"
 staged() {
 	env -i PATH="$tmp/bin:$PATH" CMA_SHARED_DIR="$tmp/run" AGENTD_ANTHROPIC_WORKER="$tmp/fake-worker" AGENTD_PROXY_CA="$tmp/ca.crt" AGENTD_SYSTEM_CA="$tmp/ca.crt" \
 		AGENTD_CLOUD=1 AGENTD_UPLOADS_DIR="$tmp/uploads" "$@" sh "$here/wrapper.sh" >/dev/null

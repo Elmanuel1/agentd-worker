@@ -13,7 +13,7 @@ Fargate task for it. `deploy/fargate` is the Terraform for one environment.
    must allow only ECR's layer bucket, `arn:aws:s3:::prod-<region>-starport-layer-bucket/*`; a
    Terraform check fails the plan when it allows more.
 2. **Images.** Push agentd-worker's image (`image/controller`) and the sandbox image
-   (`image/sandbox`, built with the proxy for our cloud) to ECR, and pass both by digest. Each
+   (`image/sandbox`, built as [EKS step 2](eks.md) describes) to ECR, and pass both by digest. Each
    execution role pulls only those repositories.
 3. **Key.** Store the environment key, or agentd's runtime key with `environment_id = "runtime"`,
    in Secrets Manager and pass its ARN.

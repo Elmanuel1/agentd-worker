@@ -98,3 +98,5 @@ jobs:
             --set egress.cmaServer.cidr=203.0.113.10/32 > /dev/null
       - name: The manifests parse
         run: python3 -c 'import sys, yaml; [list(yaml.safe_load_all(open(f))) for f in sys.argv[1:]]' deploy/eks/*.yaml
+      - name: Sandboxes reach only the pair proxies on 8080 and the controller on 8443
+        run: python3 deploy/eks/check_egress.py deploy/eks/networkpolicy-proxy.yaml
