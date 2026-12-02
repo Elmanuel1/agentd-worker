@@ -88,7 +88,7 @@ type tokenResponse struct {
 }
 
 func (t *Tokens) fetch(ctx context.Context, now time.Time) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, nil)
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodPost, t.URL, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoSessionToken, err)
 	}

@@ -1,8 +1,10 @@
 package relay
 
 import (
+	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -104,5 +106,17 @@ func TestFailedRenewalNearExpiryAnswers407AtExpiry(t *testing.T) {
 	}
 	if got := r.proxy.seen(); len(got) != 2 {
 		t.Errorf("the proxy saw %q; want two requests, none past expiry", got)
+	}
+}
+
+// A tool that hangs up during a renewal does not cancel it.
+func TestFetchOutlivesTheClientRequest(t *testing.T) {
+	ts := httptest.NewServer(&tokenServer{})
+	defer ts.Close()
+	tokens := &Tokens{URL: ts.URL, Session: "sesn_1", WorkToken: workToken(t), Client: ts.Client(), Now: time.Now, Log: discard}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if token, err := tokens.Get(ctx); err != nil || token != "tok-1" {
+		t.Errorf("Get with a cancelled request: %q, %v; want tok-1", token, err)
 	}
 }
