@@ -56,6 +56,9 @@ echo "$out" | grep -q '^BAD' && fail "a name with a trailing newline was exporte
 echo "$out" | grep -qi '_proxy=' && fail "proxy set though the secret names none"
 [ -e "$tmp/relay.serve" ] && fail "the relay started though the secret names no proxy"
 echo "$out" | grep -qx 'KUBERNETES_SERVICE_HOST=169.254.169.254' || fail "the isolation probe has no stand-in host"
+out="$(cloud)"
+echo "$out" | grep -qi '_proxy=' && fail "a cloud session got a proxy though its secret names none"
+[ -e "$tmp/relay.serve" ] && fail "the relay started in a cloud session whose secret names no proxy"
 
 # A self-hosted image leaves a session's own proxy setting as it is.
 write_secret '"HTTPS_PROXY":"http://proxy-env-a.ws-b:8080",'
