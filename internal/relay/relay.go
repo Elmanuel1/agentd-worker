@@ -87,6 +87,8 @@ func (h *Handler) connect(w http.ResponseWriter, req *http.Request) {
 	}
 	defer up.Close()
 	if resp.StatusCode != http.StatusOK {
+		stop := context.AfterFunc(ctx, func() { _ = up.Close() })
+		defer stop()
 		writeResponse(w, resp)
 		return
 	}
@@ -113,6 +115,8 @@ func (h *Handler) dialConnect(ctx context.Context, target, token string) (net.Co
 		out.Header.Set("Proxy-Authorization", "Bearer "+token)
 	}
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if err := out.Write(conn); err != nil {
 		_ = conn.Close()
 		return nil, nil, nil, err

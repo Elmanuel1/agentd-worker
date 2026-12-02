@@ -103,3 +103,27 @@ func TestProbeEndsWhenCancelled(t *testing.T) {
 		t.Errorf("probe took %s after cancel; want it to end at once", d)
 	}
 }
+
+// A tool that gives up while the pair proxy has not answered its CONNECT frees the relay at once.
+func TestCancelledHandshakeEnds(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	h := New(ln.Addr().String(), nil, discard)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	req := (&http.Request{Method: http.MethodConnect, Host: "api.example.test:443"}).WithContext(ctx)
+	start := time.Now()
+	h.connect(&discardWriter{header: http.Header{}}, req)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("connect took %s after the request was cancelled; want it to end at once", d)
+	}
+}
