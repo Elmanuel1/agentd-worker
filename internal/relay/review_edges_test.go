@@ -49,7 +49,7 @@ func TestStalledRefusalEnds(t *testing.T) {
 	handshakeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { handshakeTimeout = 30 * time.Second })
 	h := New(stalledProxy(t, stalledRefusal), nil, discard)
-	if d := connectFor(h, t.Context()); d > 3*time.Second {
+	if d := connectFor(t.Context(), h); d > 3*time.Second {
 		t.Errorf("connect took %s on a refusal whose body never came; want the handshake timeout", d)
 	}
 }
@@ -77,7 +77,7 @@ func stalledProxy(t *testing.T, head string) string {
 }
 
 // connectFor runs one CONNECT through h on ctx and returns how long it took.
-func connectFor(h *Handler, ctx context.Context) time.Duration {
+func connectFor(ctx context.Context, h *Handler) time.Duration {
 	start := time.Now()
 	h.connect(&discardWriter{header: http.Header{}}, (&http.Request{Method: http.MethodConnect, Host: "api.example.test:443"}).WithContext(ctx))
 	return time.Since(start)
@@ -123,7 +123,7 @@ func TestCancelledRequestEnds(t *testing.T) {
 			h := New(stalledProxy(t, head), nil, slog.New(slog.NewTextHandler(&logs, nil)))
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(100*time.Millisecond, cancel)
-			if d := connectFor(h, ctx); d > 2*time.Second {
+			if d := connectFor(ctx, h); d > 2*time.Second {
 				t.Errorf("connect took %s after the request was cancelled; want it to end at once", d)
 			}
 			if strings.Contains(logs.String(), "level=WARN") {
