@@ -116,6 +116,7 @@ jobs:
             export "$var=$ring"
           done
           echo "AGENTD_OPENROUTER_API_KEY=mock-model-key" >> "$GITHUB_ENV"
+          "$AGENTD_BIN" organization create --id org_e2e
           key=$("$AGENTD_BIN" keys create --org org_e2e --workspace wrkspc_e2e --name e2e)
           echo "::add-mask::$key"
           echo "AGENTD_TEST_KEY=$key" >> "$GITHUB_ENV"
