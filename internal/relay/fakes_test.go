@@ -24,6 +24,13 @@ type tokenServer struct {
 	calls    atomic.Int32
 	attempts atomic.Int32
 	fail     atomic.Bool
+	reply    *tokenReply
+}
+
+// tokenReply is a fixed answer the token server gives instead of a token.
+type tokenReply struct {
+	status int
+	body   string
 }
 
 func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +41,11 @@ func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.fail.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if s.reply != nil {
+		w.WriteHeader(s.reply.status)
+		_, _ = w.Write([]byte(s.reply.body))
 		return
 	}
 	n := s.calls.Add(1)
