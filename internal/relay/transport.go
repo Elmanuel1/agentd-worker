@@ -5,7 +5,7 @@ import (
 )
 
 // bearerTransport sends an absolute-form request to the pair proxy with the session token, and
-// on a 401 or 407 renews the token and sends the request once more when its body can be replayed.
+// on the proxy's refusal of the token renews it and sends the request once more when its body can be replayed.
 type bearerTransport struct {
 	base   http.RoundTripper
 	tokens *Tokens
@@ -21,7 +21,7 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	resp, err := t.send(req, token)
-	if err != nil || !refusesToken(resp.StatusCode) {
+	if err != nil || !refusesToken(resp) {
 		return resp, err
 	}
 	if token, err = t.tokens.Renew(ctx, token); err != nil {

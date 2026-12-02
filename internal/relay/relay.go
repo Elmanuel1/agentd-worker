@@ -10,11 +10,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
 
-const handshakeTimeout = 30 * time.Second
+var handshakeTimeout = 30 * time.Second
 
 // Handler forwards CONNECT and absolute-form http requests to the pair proxy. With no Tokens it
 // forwards without a Bearer header.
@@ -72,7 +73,7 @@ func (h *Handler) connect(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	up, upBuf, resp, err := h.dialConnect(ctx, req.Host, token)
-	retry := err == nil && h.tokens != nil && refusesToken(resp.StatusCode)
+	retry := err == nil && h.tokens != nil && refusesToken(resp)
 	if retry {
 		_ = up.Close()
 		token, err = h.tokens.Renew(ctx, token)
@@ -89,6 +90,7 @@ func (h *Handler) connect(w http.ResponseWriter, req *http.Request) {
 		writeResponse(w, resp)
 		return
 	}
+	_ = up.SetDeadline(time.Time{})
 	client, clientBuf, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		h.log.Warn("taking over the client connection failed", "error", err)
@@ -121,7 +123,6 @@ func (h *Handler) dialConnect(ctx context.Context, target, token string) (net.Co
 		_ = conn.Close()
 		return nil, nil, nil, err
 	}
-	_ = conn.SetDeadline(time.Time{})
 	return conn, buf, resp, nil
 }
 
@@ -138,8 +139,12 @@ func (h *Handler) fail(w http.ResponseWriter, req *http.Request, err error) {
 	http.Error(w, "the pair proxy could not be reached", http.StatusBadGateway)
 }
 
-func refusesToken(status int) bool {
-	return status == http.StatusUnauthorized || status == http.StatusProxyAuthRequired
+// refusesToken reports a pair proxy's refusal of the session token: 407 tenant_token_required or
+// tenant_token_invalid, or 401 tenant_token_expired. An origin's 401 carries no such header.
+func refusesToken(resp *http.Response) bool {
+	status := resp.StatusCode
+	refused := status == http.StatusUnauthorized || status == http.StatusProxyAuthRequired
+	return refused && strings.HasPrefix(resp.Header.Get("X-Iron-Proxy-Error"), "tenant_token_")
 }
 
 // writeResponse passes a proxy's refusal of a CONNECT to the client, headers included, so

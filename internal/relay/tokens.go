@@ -55,7 +55,7 @@ func (t *Tokens) Get(ctx context.Context) (string, error) {
 	if err == nil {
 		return t.token, nil
 	}
-	if t.token == "" || !now.Before(t.expires) {
+	if t.token == "" || !t.Now().Before(t.expires) {
 		t.token = ""
 		return "", err
 	}

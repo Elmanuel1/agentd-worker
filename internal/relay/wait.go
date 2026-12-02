@@ -44,6 +44,8 @@ func probe(ctx context.Context, addr, target string) (string, error) {
 		return "", err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}

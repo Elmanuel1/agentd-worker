@@ -25,6 +25,7 @@ type tokenServer struct {
 	attempts atomic.Int32
 	fail     atomic.Bool
 	reply    *tokenReply
+	during   func()
 }
 
 // tokenReply is a fixed answer the token server gives instead of a token.
@@ -35,6 +36,9 @@ type tokenReply struct {
 
 func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.attempts.Add(1)
+	if s.during != nil {
+		s.during()
+	}
 	if user, pass, ok := r.BasicAuth(); r.Method != http.MethodPost || !ok || user != "sesn_1" || pass != "work/+=" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -75,6 +79,11 @@ func (p *pairProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status != 0 {
 		w.Header().Set("X-Iron-Proxy-Error", "tenant_token_invalid")
 		w.WriteHeader(status)
+		return
+	}
+	if r.RequestURI == "http://plain.example.test/origin-401" {
+		w.Header().Set("WWW-Authenticate", `Basic realm="origin"`)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	if r.Method != http.MethodConnect {

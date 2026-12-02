@@ -19,6 +19,8 @@ got = []
 for rule in spec["egress"]:
     for peer in rule["to"]:
         for port in rule["ports"]:
+            if port.get("endPort", port["port"]) != port["port"]:
+                sys.exit(f"sandbox egress allows the port range {port['port']}-{port['endPort']}")
             got.append(
                 (
                     peer["namespaceSelector"]["matchLabels"],

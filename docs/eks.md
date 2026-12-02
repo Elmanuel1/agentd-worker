@@ -23,8 +23,10 @@ pointed at agentd. agentd-worker adds the sandbox image, the egress rules, the n
    the root CA that signs the proxies' interception certificates and the egress proxy controller's
    certificate, and the controller's session token URL (`--build-arg AGENTD_CLOUD=1
    --build-arg AGENTD_SESSION_TOKEN_URL=https://<controller>:8443/v1/session-tokens
-   --build-context proxy-ca=<dir>`); build it without them for a self-hosted environment. Without
-   the token URL the relay forwards with no session token, which a proxy without tenancy accepts.
+   --build-context proxy-ca=<dir>`, where `<dir>` holds that root as `ca.crt`: one file serves
+   both, and the build reads no other name); build it without them for a self-hosted
+   environment. Without the token URL the relay forwards with no session token, which a proxy
+   without tenancy accepts.
    Push it to your registry as `agentd-sandbox`, and mirror Anthropic's `cma-dispatcher` beside it
    by digest: the chart pulls both from one registry.
 3. **Secret.** In namespace `cma`, create `cma-environment` with `ANTHROPIC_BASE_URL` (agentd),
