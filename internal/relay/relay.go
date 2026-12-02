@@ -133,6 +133,10 @@ func (h *Handler) dialConnect(ctx context.Context, target, token string) (net.Co
 // fail answers 407 while the relay holds no session token, and 502 when the pair proxy cannot be
 // reached.
 func (h *Handler) fail(w http.ResponseWriter, req *http.Request, err error) {
+	if req.Context().Err() != nil {
+		h.log.Debug("the client gave up before the pair proxy answered", "target", req.Host, "error", err)
+		return
+	}
 	if errors.Is(err, ErrNoSessionToken) {
 		h.log.Warn("refusing a request: no session token", "target", req.Host, "error", err)
 		w.Header().Set("Proxy-Authenticate", `Bearer realm="agentd-relay"`)

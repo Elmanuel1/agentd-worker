@@ -1,11 +1,14 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +48,17 @@ func TestRenewalFailingPastExpiryAnswers407(t *testing.T) {
 func TestStalledRefusalEnds(t *testing.T) {
 	handshakeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { handshakeTimeout = 30 * time.Second })
+	h := New(stalledProxy(t, stalledRefusal), nil, discard)
+	if d := connectFor(h, t.Context()); d > 3*time.Second {
+		t.Errorf("connect took %s on a refusal whose body never came; want the handshake timeout", d)
+	}
+}
+
+const stalledRefusal = "HTTP/1.1 403 Forbidden\r\nContent-Length: 10\r\n\r\n"
+
+// stalledProxy answers one CONNECT with head, possibly nothing, and then sends no more.
+func stalledProxy(t *testing.T, head string) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -55,22 +69,18 @@ func TestStalledRefusalEnds(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		t.Cleanup(func() { _ = conn.Close() })
 		_, _ = conn.Read(make([]byte, 4096))
-		_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nContent-Length: 10\r\n\r\n")
-		time.Sleep(5 * time.Second)
+		_, _ = io.WriteString(conn, head)
 	}()
-	h := New(ln.Addr().String(), nil, discard)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.connect(&discardWriter{header: http.Header{}}, &http.Request{Method: http.MethodConnect, Host: "api.example.test:443"})
-	}()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Error("the relay still waits on a refusal whose body never came")
-	}
+	return ln.Addr().String()
+}
+
+// connectFor runs one CONNECT through h on ctx and returns how long it took.
+func connectFor(h *Handler, ctx context.Context) time.Duration {
+	start := time.Now()
+	h.connect(&discardWriter{header: http.Header{}}, (&http.Request{Method: http.MethodConnect, Host: "api.example.test:443"}).WithContext(ctx))
+	return time.Since(start)
 }
 
 type discardWriter struct{ header http.Header }
@@ -104,26 +114,21 @@ func TestProbeEndsWhenCancelled(t *testing.T) {
 	}
 }
 
-// A tool that gives up while the pair proxy has not answered its CONNECT frees the relay at once.
-func TestCancelledHandshakeEnds(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		conn, err := ln.Accept()
-		if err == nil {
-			t.Cleanup(func() { _ = conn.Close() })
-		}
-	}()
-	h := New(ln.Addr().String(), nil, discard)
-	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(100*time.Millisecond, cancel)
-	req := (&http.Request{Method: http.MethodConnect, Host: "api.example.test:443"}).WithContext(ctx)
-	start := time.Now()
-	h.connect(&discardWriter{header: http.Header{}}, req)
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("connect took %s after the request was cancelled; want it to end at once", d)
+// A tool that gives up before the pair proxy has answered its CONNECT, or while the relay copies
+// a refusal whose body never comes, frees the relay at once, and the relay logs no proxy failure.
+func TestCancelledRequestEnds(t *testing.T) {
+	for name, head := range map[string]string{"handshake": "", "refusal body": stalledRefusal} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := New(stalledProxy(t, head), nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(100*time.Millisecond, cancel)
+			if d := connectFor(h, ctx); d > 2*time.Second {
+				t.Errorf("connect took %s after the request was cancelled; want it to end at once", d)
+			}
+			if strings.Contains(logs.String(), "level=WARN") {
+				t.Errorf("a cancelled request logged %q; want no WARN", logs.String())
+			}
+		})
 	}
 }
