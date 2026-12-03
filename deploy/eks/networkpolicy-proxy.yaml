@@ -1,5 +1,8 @@
-# Lets sandbox pods reach the egress proxy, which none of the chart's own policies allow. The chart
-# installs its policies in the release namespace (cma); the proxy runs in agentd-proxy.
+# Lets sandbox pods reach the pair proxies and the egress proxy controller's token port, which none
+# of the chart's own policies allow (W7). The chart installs its policies in the release namespace
+# (cma). Each pair's proxy runs in a ws-<workspace> namespace labelled agentd.dev/proxy-namespace
+# and admits only its own pair's sandboxes on 8080. The controller runs in agentd-controller and
+# serves session tokens on 8443; nothing else of either is reachable from a sandbox.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -14,10 +17,20 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: agentd-proxy
+              agentd.dev/proxy-namespace: "true"
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: agentd-proxy
+              app.kubernetes.io/name: iron-proxy
       ports:
         - protocol: TCP
-          port: 3128
+          port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentd-controller
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agentd-egress-proxy-controller
+      ports:
+        - protocol: TCP
+          port: 8443

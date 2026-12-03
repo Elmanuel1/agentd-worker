@@ -1,0 +1,10 @@
+*
+!go.mod
+!go.sum
+!cmd/agentd-relay
+!internal/ids
+!internal/relay
+!image/sandbox
+internal/ids/*_test.go
+internal/relay/*_test.go
+image/sandbox/*_test.sh
