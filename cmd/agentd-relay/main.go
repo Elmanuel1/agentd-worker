@@ -5,17 +5,13 @@
 package main
 
 import (
-	"cmp"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -58,11 +54,10 @@ func serve(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	u, err := url.Parse(*upstream)
-	if err != nil || u.Scheme != "http" || u.Hostname() == "" {
-		return fmt.Errorf("-upstream %q is not an http:// proxy URL", *upstream)
+	proxy, err := relay.ProxyAddr(*upstream)
+	if err != nil {
+		return fmt.Errorf("-upstream: %w", err)
 	}
-	proxy := net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "80"))
 	var tokens *relay.Tokens
 	if *tokenURL != "" {
 		tokens, err = newTokens(*tokenURL, *caFile, *workItem, log)
@@ -86,31 +81,11 @@ func serve(ctx context.Context, args []string, log *slog.Logger) error {
 }
 
 func newTokens(tokenURL, caFile, workItem string, log *slog.Logger) (*relay.Tokens, error) {
-	u, err := url.Parse(tokenURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("-token-url %q is not an https URL", tokenURL)
-	}
-	pem, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading -ca: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("-ca %s holds no PEM certificate", caFile)
-	}
 	session, workToken, err := readWorkItem(workItem)
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	return &relay.Tokens{URL: tokenURL, Session: session, WorkToken: workToken, Client: client, Now: time.Now, Log: log}, nil
+	return relay.NewTokens(tokenURL, caFile, session, workToken, log)
 }
 
 // readWorkItem reads the session id and work token from the work item the fetch container leaves,

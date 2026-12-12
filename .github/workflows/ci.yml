@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
 
 jobs:
   go:
@@ -30,8 +30,6 @@ jobs:
           long=$(git ls-files | grep -v -e '^go.sum$' -e '\.lock\.hcl$' -e '^\.specs/' -e '^e2e/model.json$' \
             | xargs wc -l | awk '$2 != "total" && $1 > 200')
           test -z "$long" || { echo "$long"; exit 1; }
-      - name: The wrapper exports the secret's variables and points tools at the relay when the secret names a proxy
-        run: sh image/sandbox/wrapper_test.sh
 
   images:
     runs-on: ubuntu-latest
@@ -59,7 +57,7 @@ jobs:
           file: image/sandbox/Dockerfile
           load: true
           tags: agentd-sandbox:ci
-      - name: The sandbox image is Anthropic's, pinned, plus the CA, the relay and the wrapper
+      - name: The sandbox image is Anthropic's, pinned, plus the CA and agentd-sandbox
         run: image/sandbox/check.sh agentd-sandbox:ci
       - name: The Docker adapter passes the launcher suite under runc
         run: |
