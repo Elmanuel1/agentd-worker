@@ -2,7 +2,8 @@
 # agentd's wrapper, at cma-sandbox-worker's path. It waits for the work item the fetch container
 # leaves in /run/cma, exports the work secret's environment_variables (ant does not), points
 # a cloud session's tools at the relay to its pair proxy, stages a cloud session's files,
-# then execs Anthropic's script, which runs ant. POSIX sh so it runs under busybox.
+# then runs Anthropic's script, which runs ant: a cloud session's outputs are saved while it
+# runs and once more when it exits. POSIX sh so it runs under busybox.
 set -eu
 
 SHARED_DIR="${CMA_SHARED_DIR:-/run/cma}"
@@ -86,4 +87,62 @@ fi
 export KUBERNETES_SERVICE_HOST="${KUBERNETES_SERVICE_HOST:-169.254.169.254}"
 export KUBERNETES_SERVICE_PORT="${KUBERNETES_SERVICE_PORT:-80}"
 
+# As live's cloud keeps them: what the session writes under /mnt/session/outputs is saved as its
+# outputs, downloadable and listed by files.list(scope_id=<session>) (agentd D24, FO-2). The work
+# token's upload is scoped to its session whatever the request says, and keeps a file's base name.
+# A file is sent every AGENTD_OUTPUT_SYNC_SECONDS while the worker runs, so a turn's outputs arrive
+# while the session lives, and once more after it exits. Each path keeps one output, its latest:
+# a changed file is uploaded, then the output it replaces is deleted, so one always exists. A failed
+# upload or delete is logged and retried at the next sync; it does not stop the session.
+OUTPUTS="${AGENTD_OUTPUTS_DIR:-/mnt/session/outputs}"
+SENT="$(mktemp -d)"
+sync_outputs() {
+	[ -d "$OUTPUTS" ] || return 0
+	auth="Authorization: Bearer $(payload | jq -r '.sessions_token')"
+	# The image's own marker that keeps the directory in git is not an output.
+	find "$OUTPUTS" -type f ! -path "$OUTPUTS/.keep" | while IFS= read -r f; do
+		# Per path: "<content sha256> <file id>" of the output last saved for it.
+		state="$SENT/$(printf '%s' "$f" | sha256sum | cut -d' ' -f1)"
+		sum="$(sha256sum "$f" | cut -d' ' -f1)"
+		read -r last_sum last_id 2> /dev/null < "$state" || last_sum="" last_id=""
+		if [ "$sum" != "$last_sum" ]; then
+			# curl -F reads ; and , in a bare path as its own syntax; a quoted path is taken whole.
+			quoted="$(printf '%s' "$f" | sed 's/[\\"]/\\&/g')"
+			if id="$(curl -sf -H "$auth" -H 'anthropic-beta: files-api-2025-04-14' -F "file=@\"$quoted\"" "$base_url/v1/files" | jq -er '.id')"; then
+				echo "$sum $id" > "$state"
+				[ -n "$last_id" ] && echo "$last_id" >> "$SENT/stale"
+			else
+				echo "output $f not saved yet" >&2
+			fi
+		fi
+	done
+	[ -s "$SENT/stale" ] || return 0
+	: > "$SENT/stale.left"
+	while read -r old; do
+		curl -sf -X DELETE -H "$auth" -H 'anthropic-beta: files-api-2025-04-14' -o /dev/null "$base_url/v1/files/$old" ||
+			echo "$old" >> "$SENT/stale.left"
+	done < "$SENT/stale"
+	mv "$SENT/stale.left" "$SENT/stale"
+}
+if [ -n "${AGENTD_CLOUD:-}" ]; then
+	"$ANTHROPIC_WORKER" "$@" &
+	worker=$!
+	signalled=""
+	trap 'signalled=1; kill -TERM "$worker" 2>/dev/null || :' TERM INT
+	(while sleep "${AGENTD_OUTPUT_SYNC_SECONDS:-15}"; do sync_outputs || :; done) &
+	syncer=$!
+	status=0
+	wait "$worker" || status=$?
+	# A trapped signal ends wait early with 128+signal: wait again for the worker's own status, which
+	# the shell keeps even once it has exited.
+	while [ -n "$signalled" ]; do
+		signalled=""
+		status=0
+		wait "$worker" || status=$?
+	done
+	kill "$syncer" 2> /dev/null || :
+	wait "$syncer" 2> /dev/null || :
+	sync_outputs || :
+	exit "$status"
+fi
 exec "$ANTHROPIC_WORKER" "$@"

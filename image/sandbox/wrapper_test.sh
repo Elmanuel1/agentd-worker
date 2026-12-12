@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests the wrapper (IM-3, IM-4, W1) with Anthropic's script replaced by one that prints its environment.
+# Tests the wrapper (IM-3, IM-4, IM-5, W1, outputs) with Anthropic's script replaced by one that prints its environment.
 #   sh image/sandbox/wrapper_test.sh
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -28,10 +28,17 @@ printf 'CA\n' > "$tmp/ca.crt"
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/curl" <<'CURL'
 #!/bin/sh
-out=""; url=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+out=""; url=""; form=""; method=GET
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -H) shift 2 ;; -F) form="$2"; shift 2 ;; -X) method="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
 [ -n "${FAIL_CURL:-}" ] && exit 22
-case "$url" in
+# Uploads answer with a fresh id; the log records each upload and each delete.
+case "$method $url" in
+"POST "*/v1/files | "GET "*/v1/files)
+	[ -n "${FAIL_UPLOAD:-}" ] && exit 22
+	n=$(($(wc -l < "$UPLOAD_LOG") + 1))
+	echo "up file_$n $form" >> "$UPLOAD_LOG"
+	printf '{"id":"file_%s"}' "$n" ;;
+"DELETE "*/v1/files/*) echo "delete ${url##*/}" >> "$UPLOAD_LOG" ;;
 */v1/sessions/*) printf '%s' '{"resources":[{"type":"file","file_id":"file_a","mount_path":"/data.csv"},{"type":"file","file_id":"file_b"},{"type":"memory_store"}]}' > "$out" ;;
 */v1/files/*/content) printf 'content of %s' "$url" > "$out" ;;
 esac
@@ -96,4 +103,59 @@ staged
 grep -q 'file_a/content' "$tmp/uploads/data.csv" || fail "data.csv does not hold file_a"
 chmod -R u+w "$tmp/uploads" && rm -rf "$tmp/uploads"
 if staged FAIL_CURL=1 2>/dev/null; then fail "a failed read of the session ran the worker anyway"; fi
+
+# Outputs (agentd D24, FO-2): a cloud session's files under the outputs directory are uploaded with
+# the session token while the worker runs and once more at exit, each again only when it changes.
+# Becomes the wrapper: run it in a subshell, ( outputs ... ) or outputs ... &, so a signal to $! reaches it.
+outputs() {
+	dir="$1"; shift
+	exec env -i PATH="$tmp/bin:$PATH" CMA_SHARED_DIR="$tmp/run" AGENTD_ANTHROPIC_WORKER="$tmp/out-worker" AGENTD_PROXY_CA="$tmp/ca.crt" AGENTD_SYSTEM_CA="$tmp/ca.crt" \
+		AGENTD_CLOUD=1 AGENTD_UPLOADS_DIR="$(mktemp -d "$tmp/uploads.XXXXXX")" AGENTD_OUTPUTS_DIR="$dir" UPLOAD_LOG="$tmp/uploads.log" \
+		AGENTD_OUTPUT_SYNC_SECONDS=1 "$@" sh "$here/wrapper.sh" > /dev/null 2>&1
+}
+cat > "$tmp/out-worker" <<WORKER
+#!/bin/sh
+mkdir -p "\$OUT/sub"
+echo one > "\$OUT/a.txt"
+echo semi > "\$OUT/sub/b;v2.txt"
+sleep 2.5
+echo changed > "\$OUT/a.txt"
+exit 3
+WORKER
+chmod +x "$tmp/out-worker"
+o="$tmp/outputs"; mkdir -p "$o"; touch "$o/.keep"; : > "$tmp/uploads.log"
+status=0; (outputs "$o" OUT="$o") || status=$?
+[ "$status" -eq 3 ] || fail "the wrapper did not exit with the worker's status: $status"
+log="$(cat "$tmp/uploads.log")"
+[ "$(grep -c '^up .*a.txt' "$tmp/uploads.log")" -eq 2 ] || fail "a.txt is not sent once and again when changed: $log"
+[ "$(grep -c '^up .*b;v2.txt' "$tmp/uploads.log")" -eq 1 ] || fail "an unchanged output was sent again, or not at all: $log"
+grep -qF " file=@\"$o/sub/b;v2.txt\"" "$tmp/uploads.log" || fail "a path with ; is not quoted for curl: $log"
+# The first a.txt is replaced: deleted only after its new version is saved, and nothing else is.
+first="$(grep '^up .*a.txt' "$tmp/uploads.log" | head -n 1 | cut -d' ' -f2)"
+if [ "$(grep -c '^delete' "$tmp/uploads.log")" -ne 1 ] || ! grep -qx "delete $first" "$tmp/uploads.log"; then
+	fail "the replaced a.txt was not the one output deleted: $log"
+fi
+[ "$(grep -n "^delete $first" "$tmp/uploads.log" | cut -d: -f1)" -gt "$(grep -n '^up .*a.txt' "$tmp/uploads.log" | tail -n 1 | cut -d: -f1)" ] ||
+	fail "the old a.txt was deleted before its new version was saved: $log"
+grep -q '\.keep' "$tmp/uploads.log" && fail "the directory's .keep marker was uploaded"
+
+# A failed upload is retried later and never fails the session.
+o="$tmp/outputs-fail"; mkdir -p "$o"; : > "$tmp/uploads.log"
+status=0; (outputs "$o" OUT="$o" FAIL_UPLOAD=1) || status=$?
+[ "$status" -eq 3 ] || fail "a failed upload changed the session's exit status: $status"
+
+# SIGTERM reaches the worker, and its last outputs are still saved.
+cat > "$tmp/out-worker" <<WORKER
+#!/bin/sh
+trap 'echo last > "\$OUT/last.txt"; exit 0' TERM
+while :; do sleep 0.1; done
+WORKER
+o="$tmp/outputs-term"; mkdir -p "$o"; : > "$tmp/uploads.log"
+outputs "$o" OUT="$o" AGENTD_OUTPUT_SYNC_SECONDS=60 &
+pid=$!
+sleep 1
+kill -TERM "$pid"
+status=0; wait "$pid" || status=$?
+[ "$status" -eq 0 ] || fail "the wrapper did not exit with the stopped worker's status: $status"
+grep -q 'last.txt' "$tmp/uploads.log" || fail "the worker's last output was not saved at exit"
 echo "wrapper: ok"
