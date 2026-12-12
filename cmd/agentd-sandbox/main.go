@@ -19,8 +19,6 @@ import (
 	"github.com/Elmanuel1/agentd-worker/internal/sandbox"
 )
 
-const relayAddr = "127.0.0.1:3128"
-
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "agentd-sandbox")
 	code, err := run(context.Background(), log, os.Args[1:])
@@ -59,7 +57,8 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	// a CONNECT through the relay gets the proxy's answer; past the wait it fails closed (EPC-24). A
 	// self-hosted image leaves the session's own proxy settings alone.
 	if upstream := item.Env["HTTPS_PROXY"]; cloud && upstream != "" {
-		if err := startRelay(ctx, log, item, upstream); err != nil {
+		relayAddr, err := startRelay(ctx, log, item, upstream)
+		if err != nil {
 			return 0, err
 		}
 		env.UseRelay("http://"+relayAddr, item.Host())
@@ -89,26 +88,28 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	return sandbox.RunWorker(ctx, worker, args, env.List(), outputs, seconds("AGENTD_OUTPUT_SYNC_SECONDS", 15))
 }
 
-// startRelay serves the relay in this process for the session's life.
-func startRelay(ctx context.Context, log *slog.Logger, item sandbox.WorkItem, upstream string) error {
+// startRelay serves the relay in this process for the session's life, on a loopback port the system
+// picks, and returns its address: only this process tells the tools where it is.
+func startRelay(ctx context.Context, log *slog.Logger, item sandbox.WorkItem, upstream string) (string, error) {
 	proxy, err := relay.ProxyAddr(upstream)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var tokens *relay.Tokens
 	if tokenURL := os.Getenv("AGENTD_SESSION_TOKEN_URL"); tokenURL != "" {
 		tokens, err = relay.NewTokens(tokenURL, getenv("AGENTD_PROXY_CA", "/usr/local/share/agentd/proxy-ca.crt"), item.Session, item.Token, log)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	ln, err := net.Listen("tcp", relayAddr)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return "", err
 	}
+	relayAddr := ln.Addr().String()
 	srv := &http.Server{Handler: relay.New(proxy, tokens, log), ReadHeaderTimeout: 30 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 	log.Info("relay listening", "listen", relayAddr, "upstream", proxy, "session_tokens", tokens != nil)
-	return nil
+	return relayAddr, nil
 }

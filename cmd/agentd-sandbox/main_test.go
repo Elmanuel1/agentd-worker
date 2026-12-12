@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -115,10 +116,15 @@ func TestRunsACloudSessionThroughTheRelay(t *testing.T) {
 		t.Fatalf("run = %d, %v", code, err)
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, "env"))
-	for _, want := range []string{"GITHUB_TOKEN=agentd-ph-1", "HTTPS_PROXY=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128", "NO_PROXY=" + host, "KUBERNETES_SERVICE_HOST=169.254.169.254"} {
+	for _, want := range []string{"GITHUB_TOKEN=agentd-ph-1", "NO_PROXY=" + host, "KUBERNETES_SERVICE_HOST=169.254.169.254"} {
 		if !strings.Contains("\n"+string(env)+"\n", "\n"+want+"\n") {
 			t.Errorf("the worker's environment has no %s", want)
 		}
+	}
+	// The relay listens on a loopback port the system picked, and both proxy variables name it.
+	proxies := regexp.MustCompile(`(?m)^(?:HTTPS_PROXY|https_proxy)=(.*)$`).FindAllStringSubmatch(string(env), -1)
+	if len(proxies) != 2 || proxies[0][1] != proxies[1][1] || !strings.HasPrefix(proxies[0][1], "http://127.0.0.1:") || strings.HasSuffix(proxies[0][1], ":0") {
+		t.Errorf("the worker's proxy variables = %v, want one loopback relay address", proxies)
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, "uploads", "blocks.json")); err != nil || string(got) != "blocks" {
 		t.Errorf("staged blocks.json = %q, %v", got, err)
