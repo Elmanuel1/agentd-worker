@@ -110,11 +110,7 @@ func TestStageFilesFailsWhole(t *testing.T) {
 func TestSaveAndDeleteOutput(t *testing.T) {
 	f := &fakeAgentd{}
 	api := newAPI(t, f)
-	path := filepath.Join(t.TempDir(), "report;v2.txt")
-	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	id, err := api.SaveOutput(context.Background(), path)
+	id, err := api.SaveOutput(context.Background(), "report;v2.txt", []byte("hello"))
 	if err != nil || id != "file_1" || f.uploads[0] != "file_1 report;v2.txt hello" {
 		t.Fatalf("SaveOutput = %q, %v, uploads %v", id, err, f.uploads)
 	}

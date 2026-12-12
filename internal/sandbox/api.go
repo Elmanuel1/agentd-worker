@@ -122,16 +122,12 @@ func (a API) download(ctx context.Context, fileID, target string) error {
 	return f.Close()
 }
 
-// SaveOutput uploads a file as the session's output and returns its id. agentd scopes a work
-// token's upload to its session and keeps the base name (FO-2).
-func (a API) SaveOutput(ctx context.Context, path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
+// SaveOutput uploads data under name as the session's output and returns its id. agentd scopes
+// a work token's upload to its session and keeps the base name (FO-2).
+func (a API) SaveOutput(ctx context.Context, name string, data []byte) (string, error) {
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", filepath.Base(path))
+	part, err := w.CreateFormFile("file", name)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +146,7 @@ func (a API) SaveOutput(ctx context.Context, path string) (string, error) {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&file); err != nil || file.ID == "" {
-		return "", fmt.Errorf("saving %s: the answer names no file id", path)
+		return "", fmt.Errorf("saving %s: the answer names no file id", name)
 	}
 	return file.ID, nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -23,7 +22,7 @@ const keepMarker = ".keep"
 type Outputs struct {
 	Dir string
 	API interface {
-		SaveOutput(ctx context.Context, path string) (string, error)
+		SaveOutput(ctx context.Context, name string, data []byte) (string, error)
 		DeleteOutput(ctx context.Context, fileID string) error
 	}
 	Log *slog.Logger
@@ -72,16 +71,18 @@ func (o *Outputs) Sync(ctx context.Context) {
 }
 
 func (o *Outputs) syncFile(ctx context.Context, path string) {
-	sum, err := fileSum(path)
+	// One read serves both the hash and the upload, so the saved hash is of what was sent.
+	data, err := os.ReadFile(path)
 	if err != nil {
 		o.Log.Warn("reading output", "path", path, "error", err)
 		return
 	}
+	sum := sha256.Sum256(data)
 	last, had := o.saved[path]
 	if had && last.sum == sum {
 		return
 	}
-	id, err := o.API.SaveOutput(ctx, path)
+	id, err := o.API.SaveOutput(ctx, filepath.Base(path), data)
 	if err != nil {
 		o.Log.Warn("output not saved yet", "path", path, "error", err)
 		return
@@ -90,21 +91,6 @@ func (o *Outputs) syncFile(ctx context.Context, path string) {
 	if had {
 		o.stale = append(o.stale, last.id)
 	}
-}
-
-func fileSum(path string) ([sha256.Size]byte, error) {
-	var sum [sha256.Size]byte
-	f, err := os.Open(path)
-	if err != nil {
-		return sum, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return sum, err
-	}
-	copy(sum[:], h.Sum(nil))
-	return sum, nil
 }
 
 // Every syncs every interval until ctx ends.

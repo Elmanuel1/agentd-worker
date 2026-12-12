@@ -17,13 +17,13 @@ type fakeOutputs struct {
 	fail bool
 }
 
-func (f *fakeOutputs) SaveOutput(_ context.Context, path string) (string, error) {
+func (f *fakeOutputs) SaveOutput(_ context.Context, name string, _ []byte) (string, error) {
 	if f.fail {
 		return "", errors.New("down")
 	}
 	f.n++
 	id := "file_" + string(rune('0'+f.n))
-	f.log = append(f.log, "save "+filepath.Base(path)+" "+id)
+	f.log = append(f.log, "save "+name+" "+id)
 	return id, nil
 }
 
