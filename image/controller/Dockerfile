@@ -3,8 +3,8 @@
 #
 #   docker buildx build -f image/controller/Dockerfile -t agentd-worker .
 #
-# Digests read 2026-11-22: golang:1.27.4 and distroless/static-debian12, both multi-arch.
-ARG GO_IMAGE=golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+# Digests read 2026-11-22 (golang:1.27.5 on 2026-12-12): golang and distroless/static-debian12, both multi-arch.
+ARG GO_IMAGE=golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build

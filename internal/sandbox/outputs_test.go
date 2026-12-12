@@ -1,0 +1,89 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// fakeOutputs records saves and deletes in order, failing them while fail is set.
+type fakeOutputs struct {
+	log  []string
+	n    int
+	fail bool
+}
+
+func (f *fakeOutputs) SaveOutput(_ context.Context, name string, _ []byte) (string, error) {
+	if f.fail {
+		return "", errors.New("down")
+	}
+	f.n++
+	id := "file_" + string(rune('0'+f.n))
+	f.log = append(f.log, "save "+name+" "+id)
+	return id, nil
+}
+
+func (f *fakeOutputs) DeleteOutput(_ context.Context, id string) error {
+	if f.fail {
+		return errors.New("down")
+	}
+	f.log = append(f.log, "delete "+id)
+	return nil
+}
+
+func write(t *testing.T, path, v string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(v), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOutputsKeepsOnePerPathTheLatest(t *testing.T) {
+	dir := t.TempDir()
+	api := &fakeOutputs{}
+	o := &Outputs{Dir: dir, API: api, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, keepMarker), "")
+	write(t, filepath.Join(dir, "a.txt"), "one")
+	write(t, filepath.Join(dir, "sub", "b.txt"), "b")
+	o.Sync(context.Background())
+	o.Sync(context.Background()) // nothing changed: nothing sent
+	write(t, filepath.Join(dir, "a.txt"), "two")
+	o.Sync(context.Background())
+	want := []string{"save a.txt file_1", "save b.txt file_2", "save a.txt file_3", "delete file_1"}
+	if !slices.Equal(api.log, want) {
+		t.Fatalf("log = %v, want %v (the new a.txt saved before the old one is deleted, .keep never)", api.log, want)
+	}
+}
+
+func TestOutputsRetriesWhatFailed(t *testing.T) {
+	dir := t.TempDir()
+	api := &fakeOutputs{}
+	o := &Outputs{Dir: dir, API: api, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, "a.txt"), "one")
+	o.Sync(context.Background())
+	write(t, filepath.Join(dir, "a.txt"), "two")
+	api.fail = true
+	o.Sync(context.Background())
+	api.fail = false
+	o.Sync(context.Background())
+	want := []string{"save a.txt file_1", "save a.txt file_2", "delete file_1"}
+	if !slices.Equal(api.log, want) {
+		t.Fatalf("log = %v, want %v", api.log, want)
+	}
+}
+
+func TestOutputsWithNoDirectorySendsNothing(t *testing.T) {
+	api := &fakeOutputs{}
+	o := &Outputs{Dir: filepath.Join(t.TempDir(), "missing"), API: api, Log: slog.New(slog.DiscardHandler)}
+	o.Sync(context.Background())
+	if len(api.log) != 0 {
+		t.Fatalf("log = %v", api.log)
+	}
+}
