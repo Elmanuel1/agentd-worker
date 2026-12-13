@@ -16,7 +16,7 @@ import (
 )
 
 // fakeAgentd serves a session's resources, its files' content, uploads and deletes, and records
-// each request.
+// each request. Like agentd, it answers a request without anthropic-version with a 400.
 type fakeAgentd struct {
 	mu        sync.Mutex
 	resources string
@@ -30,6 +30,10 @@ func (f *fakeAgentd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.auth = append(f.auth, r.Header.Get("Authorization")+" "+r.Header.Get("anthropic-beta"))
+	if r.Header.Get("anthropic-version") == "" {
+		http.Error(w, "anthropic-version: header is required", http.StatusBadRequest)
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions/sesn_1":
 		fmt.Fprint(w, f.resources)
