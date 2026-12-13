@@ -80,8 +80,12 @@ func setup(t *testing.T, proxy string, extra ...string) (dir string, api *agentd
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
 	work := filepath.Join(dir, "run", "work-item")
-	for _, d := range []string{work, filepath.Join(dir, "outputs"), filepath.Join(dir, "uploads")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// As in the image: uploads and outputs link to a /tmp that starts empty.
+	for _, d := range []string{"outputs", "uploads"} {
+		if err := os.Symlink(filepath.Join(dir, "tmp", "session", d), filepath.Join(dir, d)); err != nil {
 			t.Fatal(err)
 		}
 	}

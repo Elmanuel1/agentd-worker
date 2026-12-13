@@ -1,6 +1,6 @@
 // agentd-sandbox runs at cma-sandbox-worker's path in agentd's sandbox image (IM-2), because the
 // chart fixes the worker container's command. It waits for the work item, exports the work secret's
-// environment_variables (ant does not), points a cloud session's tools at the relay to its pair
+// environment_variables (ant does not), makes /mnt/session's uploads and outputs, points a cloud session's tools at the relay to its pair
 // proxy (W6), stages a cloud session's files (IM-5), then runs Anthropic's script, which runs ant:
 // in the cloud image as a child, saving the session's outputs; in a self-hosted image in its place.
 package main
@@ -50,6 +50,12 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 		return 0, err
 	}
 	cloud := os.Getenv("AGENTD_CLOUD") != ""
+	uploads, outputDir := getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads"), getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs")
+	for _, dir := range []string{uploads, outputDir} {
+		if err := sandbox.MakeDir(dir); err != nil {
+			return 0, err
+		}
+	}
 	env := sandbox.NewEnv(os.Environ(), item.Env)
 	worker := getenv("AGENTD_ANTHROPIC_WORKER", "/usr/local/bin/cma-sandbox-worker-anthropic")
 	// A cloud session's secret names its pair proxy in HTTPS_PROXY (agentd D63). Tools reach it
@@ -81,10 +87,10 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	}
 	// agentd is reached directly, never through the session's proxy.
 	api := sandbox.API{Item: item, Client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
-	if err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads")); err != nil {
+	if err := api.StageFiles(ctx, uploads); err != nil {
 		return 0, err
 	}
-	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), API: api, Log: log}
+	outputs := &sandbox.Outputs{Dir: outputDir, API: api, Log: log}
 	return sandbox.RunWorker(ctx, worker, args, env.List(), outputs, seconds("AGENTD_OUTPUT_SYNC_SECONDS", 15))
 }
 

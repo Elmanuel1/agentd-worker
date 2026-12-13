@@ -43,4 +43,6 @@ COPY --from=anthropic /usr/local/bin/cma-sandbox-worker /usr/local/bin/cma-sandb
 COPY --from=proxy-ca /ca.crt /usr/local/share/agentd/proxy-ca.crt
 COPY --from=agentd /out/agentd-sandbox /usr/local/bin/cma-sandbox-worker
 # live's cloud mounts a session's files under /mnt/session; Anthropic's image has no such directory.
-COPY --chown=1001:1000 image/sandbox/session/ /mnt/session/
+# Its chart runs the worker with a read-only root filesystem, so uploads and outputs are links into
+# /tmp, which the chart mounts writable; agentd-sandbox creates their targets.
+COPY image/sandbox/session/ /mnt/session/

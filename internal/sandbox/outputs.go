@@ -44,14 +44,19 @@ func (o *Outputs) Sync(ctx context.Context) {
 	if o.saved == nil {
 		o.saved = map[string]saved{}
 	}
-	err := filepath.WalkDir(o.Dir, func(path string, d fs.DirEntry, err error) error {
+	// The image's outputs directory is a link into /tmp, and WalkDir does not follow a link it starts at.
+	dir := o.Dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path == o.Dir {
+			if errors.Is(err, fs.ErrNotExist) && path == dir {
 				return fs.SkipAll
 			}
 			return err
 		}
-		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) {
+		if !d.Type().IsRegular() || path == filepath.Join(dir, keepMarker) {
 			return nil
 		}
 		o.syncFile(ctx, path)
