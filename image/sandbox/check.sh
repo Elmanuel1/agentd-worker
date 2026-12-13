@@ -1,6 +1,7 @@
 #!/bin/sh
 # Fails unless the sandbox image is Anthropic's cma-sandbox pinned by digest plus only the COPY
-# steps of the Dockerfile (IM-1, IM-2), with agentd-sandbox built in a pinned Go stage (W6).
+# steps of the Dockerfile (IM-1, IM-2), with agentd-sandbox built in a pinned Go stage (W6) and
+# Python 3 runnable as live's cloud sandboxes have it (IM-7).
 #   image/sandbox/check.sh agentd-sandbox:ci
 set -eu
 image="$1"
@@ -22,11 +23,13 @@ steps() { docker history --no-trunc --format '{{.CreatedBy}}' "$1"; }
 from=$(layers "$base" | wc -l)
 [ "$(layers "$image" | head -n "$from")" = "$(layers "$base")" ] || fail "the image's first layers are not the pinned base's"
 added=$(($(layers "$image" | wc -l) - from))
-[ "$added" -eq 4 ] || fail "the image adds $added layers, want 4"
+[ "$added" -eq 5 ] || fail "the image adds $added layers, want 5"
 new=$(($(steps "$image" | wc -l) - $(steps "$base" | wc -l)))
 steps "$image" | head -n "$new" | grep -Ev '^(COPY|ENV|ARG) ' && fail "a step that is not COPY, ENV or ARG"
-[ "$(steps "$image" | head -n "$new" | grep -c '^COPY ')" -eq 4 ] || fail "want 4 COPY steps"
+[ "$(steps "$image" | head -n "$new" | grep -c '^COPY ')" -eq 5 ] || fail "want 5 COPY steps"
 # agentd-sandbox, a static binary rather than a script, sits at cma-sandbox-worker's path.
 docker run --rm --entrypoint sh "$image" -c '[ -s /usr/local/bin/cma-sandbox-worker-anthropic ] && [ -x /usr/local/bin/cma-sandbox-worker ] && [ "$(head -c 4 /usr/local/bin/cma-sandbox-worker | tail -c 3)" = ELF ]' ||
 	fail "agentd-sandbox is not at cma-sandbox-worker's path, or Anthropic's script is missing"
+docker run --rm --entrypoint sh "$image" -c 'python3 -c "import argparse, bisect, json, pathlib, tempfile"' ||
+	fail "python3 does not run in the image"
 echo "sandbox image: ok"

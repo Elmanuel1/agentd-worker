@@ -55,11 +55,12 @@ Decisions: [decisions.md](decisions.md). Evidence: [dependencies.md](dependencie
 
 | ID | Requirement |
 |---|---|
-| IM-1 | The image shall be built `FROM` Anthropic's `cma-sandbox` image pinned by digest, adding only the proxy's CA certificate and the wrapper. |
+| IM-1 | The image shall be built `FROM` Anthropic's `cma-sandbox` image pinned by digest, adding only the proxy's CA certificate, the wrapper and the files of Alpine's `python3` packages. |
 | IM-2 | The image shall install the wrapper at `cma-sandbox-worker`'s path and keep Anthropic's script under another name. |
 | IM-3 | When the wrapper starts, it shall wait for the work item in `/run/cma`, export each entry of the work secret's `environment_variables` (agentd EG-1), and run Anthropic's script. |
 | IM-4 | Where the image is built with a proxy address, the wrapper shall set `HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy` and `http_proxy` to it with Basic credentials of the session id and work token, and `NO_PROXY` and `no_proxy` to agentd's host. |
 | IM-5 | Where the session's environment is our `cloud` and the session has file resources, the wrapper shall download each to its mount path with the work token before running the script (agentd FO-1). |
+| IM-7 | The image shall run `python3` with its standard library, as live's cloud sandboxes do. |
 
 ## 3. The controller
 
