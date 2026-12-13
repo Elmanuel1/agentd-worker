@@ -27,8 +27,12 @@ pointed at agentd. agentd-worker adds the sandbox image, the egress rules, the n
    both, and the build reads no other name); build it without them for a self-hosted
    environment. Without the token URL the relay forwards with no session token, which a proxy
    without tenancy accepts.
+   Each version tag also publishes it, built with `AGENTD_CLOUD=1` and neither of the others, as
+   `ghcr.io/elmanuel1/agentd-sandbox:<tag>`, signed keylessly by `.github/workflows/release.yml`
+   on that tag: for our cloud without an egress proxy, copy it by digest instead of building.
    Push it to your registry as `agentd-sandbox`, and mirror Anthropic's `cma-dispatcher` beside it
-   by digest: the chart pulls both from one registry.
+   by digest: the chart pulls both from one registry. Mirror the dispatcher of the cma-sandbox
+   version the Dockerfile's base pins.
 3. **Secret.** In namespace `cma`, create `cma-environment` with `ANTHROPIC_BASE_URL` (agentd),
    `ANTHROPIC_ENVIRONMENT_ID` and `ANTHROPIC_ENVIRONMENT_KEY`. For our cloud the id is `runtime`
    and the key is agentd's runtime key; for a self-hosted environment, its id and environment key.

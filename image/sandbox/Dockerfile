@@ -12,9 +12,9 @@
 # Without AGENTD_SESSION_TOKEN_URL the relay sends no Bearer token. proxy-ca's ca.crt is the root
 # that signs both the proxy's interception certificates and the controller's certificate.
 #
-# Digests read 2026-11-22 (golang:1.27.5 on 2026-12-12): cma-sandbox 0.1.0 and golang, both multi-arch. CI fails a FROM
+# Digests read 2026-12-13 (cma-sandbox 0.1.1) and 2026-12-12 (golang:1.27.5), both multi-arch. CI fails a FROM
 # that is not pinned, and a layer that is not one of the COPY steps below.
-ARG BASE=us-docker.pkg.dev/anthropic-public-registry/sandboxes/cma-sandbox:0.1.0@sha256:d686b816635367985352f25a28801d89a1953d0b1beff347b1a6e14e77b11956
+ARG BASE=us-docker.pkg.dev/anthropic-public-registry/sandboxes/cma-sandbox:0.1.1@sha256:57e4b07e9199b1ccd78893f3bba1f13d046575329e6ece5396efd06230bdb234
 ARG GO_IMAGE=golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 
 FROM ${BASE} AS anthropic
