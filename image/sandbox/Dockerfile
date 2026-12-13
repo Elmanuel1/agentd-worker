@@ -13,9 +13,10 @@
 # pair proxy, as AGENTD_SESSION_TOKEN_URL in the work secret's environment variables, and without
 # it the relay sends no Bearer token.
 #
-# Digests read 2026-12-13 (cma-sandbox 0.1.1) and 2026-12-12 (golang:1.27.5), both multi-arch. CI fails a FROM
+# Digests read 2026-12-13 (cma-sandbox 0.1.2, whose ant 2.16.0 also downloads a coordinator's sub-agents'
+# skills) and 2026-12-12 (golang:1.27.5), both multi-arch. CI fails a FROM
 # that is not pinned, and a final-image layer that is not one of the COPY steps below.
-ARG BASE=us-docker.pkg.dev/anthropic-public-registry/sandboxes/cma-sandbox:0.1.1@sha256:57e4b07e9199b1ccd78893f3bba1f13d046575329e6ece5396efd06230bdb234
+ARG BASE=us-docker.pkg.dev/anthropic-public-registry/sandboxes/cma-sandbox:0.1.2@sha256:963388a0b9ea5664c59e6d5c515ae2a968330905331d2d047933f0cc9f2b1b5e
 ARG GO_IMAGE=golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 
 FROM ${BASE} AS anthropic

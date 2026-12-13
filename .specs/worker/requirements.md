@@ -60,7 +60,6 @@ Decisions: [decisions.md](decisions.md). Evidence: [dependencies.md](dependencie
 | IM-3 | When the wrapper starts, it shall wait for the work item in `/run/cma`, export each entry of the work secret's `environment_variables` (agentd EG-1), and run Anthropic's script. |
 | IM-4 | Where the image is built with a proxy address, the wrapper shall set `HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy` and `http_proxy` to it with Basic credentials of the session id and work token, and `NO_PROXY` and `no_proxy` to agentd's host. |
 | IM-5 | Where the session's environment is our `cloud` and the session has file resources, the wrapper shall download each to its mount path with the work token before running the script (agentd FO-1). |
-| IM-6 | Where the session's environment is our `cloud` and its agent coordinates sub-agents, the wrapper shall unpack each sub-agent skill the session agent does not attach into `/workspace/skills/<directory>/` with the work token before running the script. |
 | IM-7 | The image shall run `python3` with its standard library, as live's cloud sandboxes do. |
 
 ## 3. The controller
