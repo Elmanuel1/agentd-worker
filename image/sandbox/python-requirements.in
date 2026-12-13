@@ -1,0 +1,11 @@
+# The Python libraries live's cloud sandboxes install for python3 (cloud-sandboxes-reference), with poetry
+# and Playwright, for the image's Python 3.12. uv pip compile pins them, with hashes, in python-requirements.txt.
+numpy
+pandas
+matplotlib
+openpyxl
+python-docx
+python-pptx
+pypdf
+poetry
+playwright==1.66.0

@@ -51,6 +51,9 @@ jobs:
           tags: agentd-worker:ci
           cache-from: type=gha,scope=controller
           cache-to: type=gha,mode=max,scope=controller
+      # The sandbox image carries live's cloud toolchains, several GB; the runner's preinstalled SDKs make room.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost && df -h /
       - uses: docker/build-push-action@v6
         with:
           context: .
