@@ -6,7 +6,7 @@ name: Release
 # Sigstore (cosign) through this workflow's OIDC identity.
 #
 # It is built for agentd's runtime queue (AGENTD_CLOUD=1): agentd-sandbox stages the session's files and saves its
-# outputs. It carries no proxy CA and no session-token URL, which name one deployment. The workflow holds no cloud
+# outputs. It carries no proxy CA, which names one deployment. The workflow holds no cloud
 # credential: a deployer pins the image by digest, checks the signature and copies it to its own registry.
 on:
   push:

@@ -6,11 +6,12 @@
 #
 #   docker buildx build -f image/sandbox/Dockerfile -t agentd-sandbox .
 #   docker buildx build -f image/sandbox/Dockerfile --build-arg AGENTD_CLOUD=1 \
-#     --build-arg AGENTD_SESSION_TOKEN_URL=https://<controller>:8443/v1/session-tokens \
 #     --build-context proxy-ca=<dir with ca.crt> -t agentd-sandbox:cloud .
 #
-# Without AGENTD_SESSION_TOKEN_URL the relay sends no Bearer token. proxy-ca's ca.crt is the root
-# that signs both the proxy's interception certificates and the controller's certificate.
+# proxy-ca's ca.crt is the root that signs both the proxy's interception certificates and the
+# controller's certificate. The controller's session-token URL is not built in: it comes with the
+# pair proxy, as AGENTD_SESSION_TOKEN_URL in the work secret's environment variables, and without
+# it the relay sends no Bearer token.
 #
 # Digests read 2026-12-13 (cma-sandbox 0.1.1) and 2026-12-12 (golang:1.27.5), both multi-arch. CI fails a FROM
 # that is not pinned, and a layer that is not one of the COPY steps below.
@@ -37,8 +38,7 @@ FROM no-proxy-ca AS proxy-ca
 
 FROM ${BASE}
 ARG AGENTD_CLOUD=""
-ARG AGENTD_SESSION_TOKEN_URL=""
-ENV AGENTD_CLOUD=${AGENTD_CLOUD} AGENTD_SESSION_TOKEN_URL=${AGENTD_SESSION_TOKEN_URL}
+ENV AGENTD_CLOUD=${AGENTD_CLOUD}
 COPY --from=anthropic /usr/local/bin/cma-sandbox-worker /usr/local/bin/cma-sandbox-worker-anthropic
 COPY --from=proxy-ca /ca.crt /usr/local/share/agentd/proxy-ca.crt
 COPY --from=agentd /out/agentd-sandbox /usr/local/bin/cma-sandbox-worker
