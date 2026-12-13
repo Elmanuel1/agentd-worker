@@ -74,7 +74,7 @@ func pairProxy(t *testing.T) string {
 	return "http://" + ln.Addr().String()
 }
 
-func setup(t *testing.T, proxy string) (dir string, api *agentd, agentdHost string) {
+func setup(t *testing.T, proxy string, extra ...string) (dir string, api *agentd, agentdHost string) {
 	dir = t.TempDir()
 	api = &agentd{}
 	srv := httptest.NewServer(api)
@@ -88,6 +88,9 @@ func setup(t *testing.T, proxy string) (dir string, api *agentd, agentdHost stri
 	env := `"GITHUB_TOKEN":"agentd-ph-1"`
 	if proxy != "" {
 		env += `,"HTTPS_PROXY":"` + proxy + `"`
+	}
+	for _, e := range extra {
+		env += "," + e
 	}
 	secret := base64.RawURLEncoding.EncodeToString([]byte(`{"sessions_token":"tok","environment_variables":{` + env + `}}`))
 	for name, v := range map[string]string{"session_id": "sesn_1", "base_url": srv.URL, "secret": secret} {
@@ -131,6 +134,15 @@ func TestRunsACloudSessionThroughTheRelay(t *testing.T) {
 	}
 	if len(api.uploads) != 1 || api.uploads[0] != "result.json" {
 		t.Errorf("outputs saved = %v, want result.json", api.uploads)
+	}
+}
+
+func TestTakesTheSessionTokenURLFromTheWorkSecret(t *testing.T) {
+	setup(t, pairProxy(t), `"AGENTD_SESSION_TOKEN_URL":"http://ctl:8443/v1/session-tokens"`)
+	t.Setenv("AGENTD_SESSION_TOKEN_URL", "")
+	_, err := run(context.Background(), slog.New(slog.DiscardHandler), []string{"-test.run=TestHelperWorker"})
+	if err == nil || !strings.Contains(err.Error(), "is not an https URL") {
+		t.Fatalf("run = %v, want the work secret's token URL refused as not https", err)
 	}
 }
 

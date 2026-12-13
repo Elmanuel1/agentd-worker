@@ -95,8 +95,10 @@ func startRelay(ctx context.Context, log *slog.Logger, item sandbox.WorkItem, up
 	if err != nil {
 		return "", err
 	}
+	// The controller's session-token URL comes with the pair proxy, in the work secret's environment
+	// variables: it names one deployment, so the image does not carry it.
 	var tokens *relay.Tokens
-	if tokenURL := os.Getenv("AGENTD_SESSION_TOKEN_URL"); tokenURL != "" {
+	if tokenURL := item.Env["AGENTD_SESSION_TOKEN_URL"]; tokenURL != "" {
 		tokens, err = relay.NewTokens(tokenURL, getenv("AGENTD_PROXY_CA", "/usr/local/share/agentd/proxy-ca.crt"), item.Session, item.Token, log)
 		if err != nil {
 			return "", err
