@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// apiVersion is the anthropic-version agentd requires on every request: without it, a 400.
+	apiVersion   = "2023-06-01"
 	betaSessions = "managed-agents-2026-04-01"
 	betaFiles    = "files-api-2025-04-14"
 )
@@ -32,6 +34,7 @@ func (a API) do(ctx context.Context, method, path, beta, contentType string, bod
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Item.Token.Reveal())
+	req.Header.Set("anthropic-version", apiVersion)
 	req.Header.Set("anthropic-beta", beta)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
