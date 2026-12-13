@@ -1,7 +1,7 @@
 // agentd-sandbox runs at cma-sandbox-worker's path in agentd's sandbox image (IM-2), because the
 // chart fixes the worker container's command. It waits for the work item, exports the work secret's
 // environment_variables (ant does not), points a cloud session's tools at the relay to its pair
-// proxy (W6), stages a cloud session's files (IM-5), then runs Anthropic's script, which runs ant:
+// proxy (W6), stages a cloud session's files (IM-5) and its sub-agents' skills (IM-6), then runs Anthropic's script, which runs ant:
 // in the cloud image as a child, saving the session's outputs; in a self-hosted image in its place.
 package main
 
@@ -82,6 +82,9 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	// agentd is reached directly, never through the session's proxy.
 	api := sandbox.API{Item: item, Client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
 	if err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads")); err != nil {
+		return 0, err
+	}
+	if err := api.StageSkills(ctx, getenv("AGENTD_SKILLS_DIR", "/workspace/skills")); err != nil {
 		return 0, err
 	}
 	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), API: api, Log: log}
