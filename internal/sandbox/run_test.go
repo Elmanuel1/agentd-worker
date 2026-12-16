@@ -44,7 +44,7 @@ func helper(t *testing.T, out string, env ...string) (*fakeOutputs, func() (int,
 	outputs := &Outputs{Dir: out, API: api, Log: slog.New(slog.DiscardHandler)}
 	env = append(env, "HELPER_WORKER="+out)
 	return api, func() (int, error) {
-		return RunWorker(context.Background(), os.Args[0], []string{"-test.run=TestHelperWorker"}, env, outputs, time.Hour)
+		return RunWorker(context.Background(), os.Args[0], []string{"-test.run=TestHelperWorker"}, env, time.Hour, outputs)
 	}
 }
 

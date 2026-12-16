@@ -1,0 +1,137 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+)
+
+// Kept keeps a copy of the session's directory where it outlives the sandbox. /mnt/session goes
+// with its sandbox: on EKS its writable paths are the pod's emptyDirs, which go when the chart
+// deletes an idle sandbox's pod, and on Docker and Fargate it is the container's own file system.
+// Only the session's /workspace volume is there for the next sandbox (D2, D5), so the copy lives
+// on it.
+type Kept struct {
+	Dir   string
+	Store string
+	Log   *slog.Logger
+}
+
+// Restore copies the kept files back into Dir. A file already in Dir, such as a mounted file staged
+// again, stays as it is.
+func (k *Kept) Restore() {
+	k.copyTree(k.Store, k.Dir, false)
+}
+
+// Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
+func (k *Kept) Sync(context.Context) {
+	seen := k.copyTree(k.Dir, k.Store, true)
+	if seen == nil {
+		return
+	}
+	err := filepath.WalkDir(k.Store, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(k.Store, path)
+		if unread, ok := seen[rel]; ok {
+			if unread && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		k.Log.Warn("removing from the kept session files", "dir", k.Store, "error", err)
+	}
+}
+
+// copyTree copies the directories and regular files under from to the same paths under to,
+// replacing a file that differs in size or modification time when replace is set. It returns the
+// paths it found under from, true for those it could not read, or nil when from cannot be read.
+func (k *Kept) copyTree(from, to string, replace bool) map[string]bool {
+	seen := map[string]bool{}
+	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(from, path)
+		// A path that cannot be read now keeps its last copy, a directory with all under it.
+		seen[rel] = err != nil
+		if err != nil {
+			if path == from {
+				return err
+			}
+			k.Log.Warn("reading session files", "path", path, "error", err)
+			return nil
+		}
+		target := filepath.Join(to, rel)
+		switch {
+		case d.IsDir():
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				k.Log.Warn("copying session files", "path", target, "error", err)
+				return fs.SkipDir
+			}
+		case d.Type().IsRegular():
+			if err := copyFile(path, target, replace); err != nil {
+				k.Log.Warn("copying session files", "path", path, "error", err)
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		k.Log.Warn("reading session files", "dir", from, "error", err)
+		return nil
+	}
+	return seen
+}
+
+// copyFile writes src to dst through a temporary file renamed into place, so a sandbox stopped
+// mid-copy leaves the last whole copy. dst keeps src's mode and modification time, which is how the
+// next copy tells it unchanged.
+func copyFile(src, dst string, replace bool) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if have, err := os.Stat(dst); err == nil {
+		if !replace || (have.Size() == info.Size() && have.ModTime().Equal(info.ModTime())) {
+			return nil
+		}
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".kept-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Chtimes(tmp.Name(), info.ModTime(), info.ModTime()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
