@@ -37,6 +37,10 @@ type Outputs struct {
 	mu    sync.Mutex
 	saved map[string]saved // by path under Dir
 	stale []string         // ids of replaced outputs still to delete
+	dirty bool             // saved or stale changed since State was last written
+	// inherited are the paths a previous sandbox saved. The first save of one here does not delete
+	// that output: the file may have been restored from a copy older than it.
+	inherited map[string]bool
 }
 
 type saved struct {
@@ -56,8 +60,6 @@ func (o *Outputs) Sync(ctx context.Context) {
 	if o.saved == nil {
 		o.load()
 	}
-	before := len(o.stale)
-	changed := false
 	err := filepath.WalkDir(o.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path == o.Dir {
@@ -68,7 +70,7 @@ func (o *Outputs) Sync(ctx context.Context) {
 		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) || strings.HasPrefix(d.Name(), tempPrefix) {
 			return nil
 		}
-		changed = o.syncFile(ctx, path) || changed
+		o.syncFile(ctx, path)
 		return nil
 	})
 	if err != nil {
@@ -81,8 +83,9 @@ func (o *Outputs) Sync(ctx context.Context) {
 			left = append(left, id)
 		}
 	}
+	o.dirty = o.dirty || len(left) != len(o.stale)
 	o.stale = left
-	if changed || len(o.stale) != before {
+	if o.dirty {
 		o.store()
 	}
 }
@@ -104,6 +107,10 @@ func (o *Outputs) load() {
 		o.saved = st.Saved
 	}
 	o.stale = st.Stale
+	o.inherited = map[string]bool{}
+	for key := range o.saved {
+		o.inherited[key] = true
+	}
 }
 
 func (o *Outputs) store() {
@@ -116,32 +123,35 @@ func (o *Outputs) store() {
 	}
 	if err != nil {
 		o.Log.Warn("recording saved outputs", "path", o.State, "error", err)
+		return
 	}
+	o.dirty = false
 }
 
-// syncFile saves path when it is new or changed, and says whether it did.
-func (o *Outputs) syncFile(ctx context.Context, path string) bool {
+// syncFile saves path when it is new or changed.
+func (o *Outputs) syncFile(ctx context.Context, path string) {
 	// One read serves both the hash and the upload, so the saved hash is of what was sent.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		o.Log.Warn("reading output", "path", path, "error", err)
-		return false
+		return
 	}
 	h := sha256.Sum256(data)
 	sum := hex.EncodeToString(h[:])
 	key, _ := filepath.Rel(o.Dir, path)
 	last, had := o.saved[key]
 	if had && last.Sum == sum {
-		return false
+		return
 	}
 	id, err := o.API.SaveOutput(ctx, filepath.Base(path), data)
 	if err != nil {
 		o.Log.Warn("output not saved yet", "path", path, "error", err)
-		return false
+		return
 	}
 	o.saved[key] = saved{Sum: sum, ID: id}
-	if had {
+	o.dirty = true
+	if had && !o.inherited[key] {
 		o.stale = append(o.stale, last.ID)
 	}
-	return true
+	delete(o.inherited, key)
 }

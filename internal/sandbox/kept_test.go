@@ -140,3 +140,54 @@ func TestKeptRestoreLeavesWhatDirHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestKeptHoldsWhatRestoreCouldNotWriteBack(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(store, "outputs", "notes.txt"), "kept")
+	if err := os.MkdirAll(filepath.Join(dir, "outputs"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	k.Restore()
+	if err := os.Chmod(filepath.Join(dir, "outputs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "notes.txt")); got != "kept" {
+		t.Errorf("notes.txt = %q, want the copy held", got)
+	}
+}
+
+func TestKeptSyncKeepsADirectoryUntilItsReplacementIsCopied(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, "outputs", "x", "in.txt"), "in")
+	k.Sync(context.Background())
+	if err := os.RemoveAll(filepath.Join(dir, "outputs", "x")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "outputs", "x"), "unreadable")
+	if err := os.Chmod(filepath.Join(dir, "outputs", "x"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "x", "in.txt")); got != "in" {
+		t.Errorf("x/in.txt = %q, want the directory kept", got)
+	}
+}
+
+func TestKeptSyncCopiesAPermissionChange(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	script := filepath.Join(dir, "outputs", "run.sh")
+	write(t, script, "echo")
+	k.Sync(context.Background())
+	if err := os.Chmod(script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	k.Sync(context.Background())
+	info, err := os.Stat(filepath.Join(store, "outputs", "run.sh"))
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("copy = %v, %v, want mode 0700", info, err)
+	}
+}

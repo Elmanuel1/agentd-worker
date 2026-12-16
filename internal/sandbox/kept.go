@@ -23,6 +23,8 @@ type Kept struct {
 	// Staged are the files staging writes at every start; they are not copied.
 	Staged map[string]bool
 	Log    *slog.Logger
+
+	held map[string]bool // paths Restore could not write back, which Sync keeps in the copy
 }
 
 // tempPrefix names the temporary files a copy writes. A copy stopped mid-write leaves one; no copy
@@ -32,7 +34,10 @@ const tempPrefix = ".kept-"
 // Restore copies the kept files back into Dir at the paths Dir does not hold. A path Dir holds,
 // such as a file staging wrote, is newer than its copy and stays as it is.
 func (k *Kept) Restore() {
-	k.copyTree(k.Store, k.Dir, false)
+	k.held = map[string]bool{}
+	for rel, failed := range k.copyTree(k.Store, k.Dir, false) {
+		k.held[rel] = failed
+	}
 }
 
 // Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
@@ -47,7 +52,7 @@ func (k *Kept) Sync(context.Context) {
 		}
 		rel, _ := filepath.Rel(k.Store, path)
 		unread, ok := seen[rel]
-		if ok && unread {
+		if ok && unread || k.held[rel] {
 			return skip(d)
 		}
 		if ok {
@@ -66,7 +71,7 @@ func (k *Kept) Sync(context.Context) {
 // copyTree copies the directories and regular files under from to the same paths under to, and
 // leaves out the staged paths and temporary files. With overwrite it replaces a path that differs;
 // without, it writes only paths to does not hold. It returns the paths it found under from, true
-// for those it could not read, or nil when from cannot be read.
+// for those it could not read or write, or nil when from cannot be read.
 func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 	seen := map[string]bool{}
 	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
@@ -88,16 +93,23 @@ func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 		if err == nil && !overwrite && !(have.IsDir() && d.IsDir()) {
 			return skip(d)
 		}
-		seen[rel] = false
+		// A path whose copy fails keeps what to held before, a directory with all under it.
+		seen[rel] = true
+		if d.IsDir() && k.makeDir(target) != nil {
+			return fs.SkipDir
+		}
 		if d.IsDir() {
-			return k.makeDir(target)
+			seen[rel] = false
+			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
 		if err := copyFile(path, target); err != nil {
 			k.Log.Warn("copying session files", "path", path, "error", err)
+			return nil
 		}
+		seen[rel] = false
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
@@ -123,11 +135,11 @@ func (k *Kept) makeDir(target string) error {
 	if info, err := os.Lstat(target); err == nil && !info.IsDir() {
 		_ = os.Remove(target)
 	}
-	if err := os.MkdirAll(target, 0o755); err != nil {
+	err := os.MkdirAll(target, 0o755)
+	if err != nil {
 		k.Log.Warn("copying session files", "path", target, "error", err)
-		return fs.SkipDir
 	}
-	return nil
+	return err
 }
 
 // copyFile copies src to dst, keeping src's mode and modification time, which is how the next copy
@@ -137,12 +149,8 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	have, err := os.Lstat(dst)
-	if err == nil && have.Mode().IsRegular() && have.Size() == info.Size() && have.ModTime().Equal(info.ModTime()) {
+	if have, err := os.Lstat(dst); err == nil && unchanged(have, info) {
 		return nil
-	}
-	if err == nil && have.IsDir() {
-		_ = os.RemoveAll(dst)
 	}
 	in, err := os.Open(src)
 	if err != nil {
@@ -176,5 +184,15 @@ func writeAtomic(dst string, r io.Reader, mode fs.FileMode, mtime time.Time) err
 	if err := os.Chtimes(tmp.Name(), mtime, mtime); err != nil {
 		return err
 	}
+	// A directory the path held before goes only once its replacement is whole.
+	if have, err := os.Lstat(dst); err == nil && have.IsDir() {
+		_ = os.RemoveAll(dst)
+	}
 	return os.Rename(tmp.Name(), dst)
+}
+
+// unchanged is whether have, a copy, still matches info, its source.
+func unchanged(have, info fs.FileInfo) bool {
+	return have.Mode().IsRegular() && have.Mode().Perm() == info.Mode().Perm() &&
+		have.Size() == info.Size() && have.ModTime().Equal(info.ModTime())
 }
