@@ -3,13 +3,11 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Kept keeps a copy of the session's directory where it outlives the sandbox. /mnt/session goes
@@ -24,7 +22,7 @@ type Kept struct {
 	Staged map[string]bool
 	Log    *slog.Logger
 
-	held map[string]bool // paths Restore could not write back, which Sync keeps in the copy
+	held map[string]bool // paths Restore could not write back, which Sync keeps in the copy until Dir has them
 }
 
 // tempPrefix names the temporary files a copy writes. A copy stopped mid-write leaves one; no copy
@@ -36,8 +34,20 @@ const tempPrefix = ".kept-"
 func (k *Kept) Restore() {
 	k.held = map[string]bool{}
 	for rel, failed := range k.copyTree(k.Store, k.Dir, false) {
-		k.held[rel] = failed
+		if failed {
+			k.held[rel] = true
+		}
 	}
+}
+
+// holdsUnder is whether a held path lies below rel, so rel must not go from the copy.
+func (k *Kept) holdsUnder(rel string) bool {
+	for h := range k.held {
+		if rel == "." || strings.HasPrefix(h, rel+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
@@ -55,7 +65,7 @@ func (k *Kept) Sync(context.Context) {
 		if ok && unread || k.held[rel] {
 			return skip(d)
 		}
-		if ok {
+		if ok || k.holdsUnder(rel) {
 			return nil
 		}
 		if err := os.RemoveAll(path); err != nil {
@@ -105,11 +115,16 @@ func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		// A file never replaces a held directory, or one with a held path below it.
+		if overwrite && (k.holdsUnder(rel) || k.held[rel] && have != nil && have.IsDir()) {
+			return nil
+		}
 		if err := copyFile(path, target); err != nil {
 			k.Log.Warn("copying session files", "path", path, "error", err)
 			return nil
 		}
 		seen[rel] = false
+		delete(k.held, rel)
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
@@ -140,59 +155,4 @@ func (k *Kept) makeDir(target string) error {
 		k.Log.Warn("copying session files", "path", target, "error", err)
 	}
 	return err
-}
-
-// copyFile copies src to dst, keeping src's mode and modification time, which is how the next copy
-// tells dst unchanged.
-func copyFile(src, dst string) error {
-	info, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	if have, err := os.Lstat(dst); err == nil && unchanged(have, info) {
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	return writeAtomic(dst, in, info.Mode().Perm(), info.ModTime())
-}
-
-// writeAtomic writes r to dst through a temporary file renamed into place, so a sandbox stopped
-// mid-write leaves the last whole file.
-func writeAtomic(dst string, r io.Reader, mode fs.FileMode, mtime time.Time) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), tempPrefix+"*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, r); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
-	}
-	if err := os.Chtimes(tmp.Name(), mtime, mtime); err != nil {
-		return err
-	}
-	// A directory the path held before goes only once its replacement is whole.
-	if have, err := os.Lstat(dst); err == nil && have.IsDir() {
-		_ = os.RemoveAll(dst)
-	}
-	return os.Rename(tmp.Name(), dst)
-}
-
-// unchanged is whether have, a copy, still matches info, its source.
-func unchanged(have, info fs.FileInfo) bool {
-	return have.Mode().IsRegular() && have.Mode().Perm() == info.Mode().Perm() &&
-		have.Size() == info.Size() && have.ModTime().Equal(info.ModTime())
 }
