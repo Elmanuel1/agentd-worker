@@ -50,6 +50,16 @@ func (k *Kept) holdsUnder(rel string) bool {
 	return false
 }
 
+// holdsAt is whether rel is held, lies inside a held path, or has a held path below it.
+func (k *Kept) holdsAt(rel string) bool {
+	for h := range k.held {
+		if h == rel || strings.HasPrefix(rel, h+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return k.holdsUnder(rel)
+}
+
 // Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
 func (k *Kept) Sync(context.Context) {
 	seen := k.copyTree(k.Dir, k.Store, true)
@@ -115,8 +125,8 @@ func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		// A file never replaces a held directory, or one with a held path below it.
-		if overwrite && (k.holdsUnder(rel) || k.held[rel] && have != nil && have.IsDir()) {
+		// A file never replaces a directory of the copy that is held, inside a held one, or above one.
+		if overwrite && have != nil && have.IsDir() && k.holdsAt(rel) {
 			return nil
 		}
 		if err := copyFile(path, target); err != nil {

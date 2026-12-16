@@ -44,6 +44,24 @@ func TestKeptDoesNotReplaceAHeldDirectoryWithAFile(t *testing.T) {
 	}
 }
 
+func TestKeptDoesNotReplaceADirectoryInsideAHeldOneWithAFile(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(store, "outputs", "sub", "nested", "notes.txt"), "kept")
+	if err := os.MkdirAll(filepath.Join(dir, "outputs"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	k.Restore()
+	if err := os.Chmod(filepath.Join(dir, "outputs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "outputs", "sub", "nested"), "a file")
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "sub", "nested", "notes.txt")); got != "kept" {
+		t.Errorf("notes.txt = %q, want the copy held", got)
+	}
+}
+
 func TestKeptLetsAHeldFileGoOnceDirHasItAndRemovesIt(t *testing.T) {
 	dir, store := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(store, "outputs", "notes.txt"), "kept")
