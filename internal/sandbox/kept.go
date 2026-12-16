@@ -47,8 +47,8 @@ func (k *Kept) Sync(context.Context) {
 		}
 		rel, _ := filepath.Rel(k.Store, path)
 		unread, ok := seen[rel]
-		if ok && unread && d.IsDir() {
-			return fs.SkipDir
+		if ok && unread {
+			return skip(d)
 		}
 		if ok {
 			return nil
@@ -56,10 +56,7 @@ func (k *Kept) Sync(context.Context) {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
-		if d.IsDir() {
-			return fs.SkipDir
-		}
-		return nil
+		return skip(d)
 	})
 	if err != nil {
 		k.Log.Warn("removing from the kept session files", "dir", k.Store, "error", err)
