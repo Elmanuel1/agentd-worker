@@ -80,6 +80,25 @@ func TestKeptDoesNotReplaceAHeldFileWithADirectory(t *testing.T) {
 	}
 }
 
+func TestKeptHoldsTheWholeCopyWhenRestoreCannotMakeDir(t *testing.T) {
+	parent, store := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(store, "outputs", "notes.txt"), "kept")
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "session")
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	k.Restore()
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "outputs"), "a file")
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "notes.txt")); got != "kept" {
+		t.Errorf("notes.txt = %q, want the copy held", got)
+	}
+}
+
 func TestKeptLetsAHeldFileGoOnceDirHasItAndRemovesIt(t *testing.T) {
 	dir, store := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(store, "outputs", "notes.txt"), "kept")

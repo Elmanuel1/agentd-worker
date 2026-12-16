@@ -50,10 +50,11 @@ func (k *Kept) holdsUnder(rel string) bool {
 	return false
 }
 
-// holdsAt is whether rel is held, lies inside a held path, or has a held path below it.
+// holdsAt is whether rel is held, lies inside a held path (the root "." holds every path), or has
+// a held path below it.
 func (k *Kept) holdsAt(rel string) bool {
 	for h := range k.held {
-		if h == rel || strings.HasPrefix(rel, h+string(filepath.Separator)) {
+		if h == rel || h == "." || strings.HasPrefix(rel, h+string(filepath.Separator)) {
 			return true
 		}
 	}
