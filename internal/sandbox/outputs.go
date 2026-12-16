@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // keepMarker keeps the image's outputs directory in git; it is not an output.
@@ -85,20 +87,22 @@ func (o *Outputs) Sync(ctx context.Context) {
 }
 
 func (o *Outputs) load() {
-	st := outputsState{Saved: map[string]saved{}}
-	if o.State != "" {
-		data, err := os.ReadFile(o.State)
-		if err == nil {
-			err = json.Unmarshal(data, &st)
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			o.Log.Warn("reading saved outputs", "path", o.State, "error", err)
-		}
-		if st.Saved == nil {
-			st.Saved = map[string]saved{}
-		}
+	o.saved = map[string]saved{}
+	if o.State == "" {
+		return
 	}
-	o.saved, o.stale = st.Saved, st.Stale
+	st := outputsState{}
+	data, err := os.ReadFile(o.State)
+	if err == nil {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.Log.Warn("reading saved outputs", "path", o.State, "error", err)
+	}
+	if st.Saved != nil {
+		o.saved = st.Saved
+	}
+	o.stale = st.Stale
 }
 
 func (o *Outputs) store() {
@@ -107,31 +111,11 @@ func (o *Outputs) store() {
 	}
 	data, err := json.Marshal(outputsState{Saved: o.saved, Stale: o.stale})
 	if err == nil {
-		err = writeFileAtomic(o.State, data)
+		err = writeAtomic(o.State, bytes.NewReader(data), 0o644, time.Now())
 	}
 	if err != nil {
 		o.Log.Warn("recording saved outputs", "path", o.State, "error", err)
 	}
-}
-
-// writeFileAtomic writes data to path through a temporary file renamed into place.
-func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // syncFile saves path when it is new or changed, and says whether it did.

@@ -83,17 +83,20 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	}
 	// agentd is reached directly, never through the session's proxy.
 	api := sandbox.API{Item: item, Client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
-	if err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads")); err != nil {
+	staged, err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads"))
+	if err != nil {
 		return 0, err
 	}
 	// The session's files are kept on its /workspace volume, the one thing the next sandbox of the
-	// session gets back. They are restored after staging, which writes mounted files read-only.
+	// session gets back. They are restored after staging, which writes mounted files read-only, and
+	// the staged files are not kept: staging writes them again.
 	keptDir := getenv("AGENTD_KEPT_DIR", "/workspace/.agentd")
-	kept := &sandbox.Kept{Dir: getenv("AGENTD_SESSION_DIR", "/mnt/session"), Store: filepath.Join(keptDir, "session"), Log: log}
+	kept := &sandbox.Kept{Dir: getenv("AGENTD_SESSION_DIR", "/mnt/session"), Store: filepath.Join(keptDir, "session"), Staged: staged, Log: log}
 	kept.Restore()
 	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), State: filepath.Join(keptDir, "outputs.json"), API: api, Log: log}
-	// The copy is updated before outputs are saved, so the saved-output record never holds a file
-	// newer than the copy: a restored output it does not match is saved again, never skipped.
+	// The copy is made before outputs are saved, so slow uploads cannot use up a stopping sandbox's
+	// grace before it. An output the copy holds older than its record is saved again after a
+	// restart, never skipped.
 	return sandbox.RunWorker(ctx, worker, args, env.List(), seconds("AGENTD_OUTPUT_SYNC_SECONDS", 15), kept, outputs)
 }
 

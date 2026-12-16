@@ -82,13 +82,14 @@ func (a API) Mounts(ctx context.Context) ([]Mount, error) {
 }
 
 // StageFiles downloads each of the session's files to where live's cloud mounts it: a mount_path
-// under /mnt/session/uploads, or the file id there when it has none, read-only (IM-5). Any failure
-// fails the whole: a session does not run without its files.
-func (a API) StageFiles(ctx context.Context, uploads string) error {
+// under /mnt/session/uploads, or the file id there when it has none, read-only (IM-5), and returns
+// the paths it wrote. Any failure fails the whole: a session does not run without its files.
+func (a API) StageFiles(ctx context.Context, uploads string) (map[string]bool, error) {
 	mounts, err := a.Mounts(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	staged := map[string]bool{}
 	for _, m := range mounts {
 		rel := strings.TrimPrefix(strings.TrimPrefix(m.MountPath, "/mnt/session/uploads"), "/")
 		if rel == "" {
@@ -96,13 +97,14 @@ func (a API) StageFiles(ctx context.Context, uploads string) error {
 		}
 		target := filepath.Join(uploads, rel)
 		if !strings.HasPrefix(target, filepath.Clean(uploads)+string(filepath.Separator)) {
-			return fmt.Errorf("not staging %s: %s leaves the uploads directory", m.FileID, m.MountPath)
+			return nil, fmt.Errorf("not staging %s: %s leaves the uploads directory", m.FileID, m.MountPath)
 		}
 		if err := a.download(ctx, m.FileID, target); err != nil {
-			return err
+			return nil, err
 		}
+		staged[target] = true
 	}
-	return nil
+	return staged, nil
 }
 
 func (a API) download(ctx context.Context, fileID, target string) error {

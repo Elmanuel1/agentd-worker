@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Kept keeps a copy of the session's directory where it outlives the sandbox. /mnt/session goes
@@ -18,7 +19,9 @@ import (
 type Kept struct {
 	Dir   string
 	Store string
-	Log   *slog.Logger
+	// Staged are the files staging writes at every start; they are not copied.
+	Staged map[string]bool
+	Log    *slog.Logger
 }
 
 // Restore copies the kept files back into Dir. A file already in Dir, such as a mounted file staged
@@ -38,10 +41,11 @@ func (k *Kept) Sync(context.Context) {
 			return err
 		}
 		rel, _ := filepath.Rel(k.Store, path)
-		if unread, ok := seen[rel]; ok {
-			if unread && d.IsDir() {
-				return fs.SkipDir
-			}
+		unread, ok := seen[rel]
+		if ok && unread && d.IsDir() {
+			return fs.SkipDir
+		}
+		if ok {
 			return nil
 		}
 		if err := os.RemoveAll(path); err != nil {
@@ -63,27 +67,29 @@ func (k *Kept) Sync(context.Context) {
 func (k *Kept) copyTree(from, to string, replace bool) map[string]bool {
 	seen := map[string]bool{}
 	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil && path == from {
+			return err
+		}
 		rel, _ := filepath.Rel(from, path)
 		// A path that cannot be read now keeps its last copy, a directory with all under it.
-		seen[rel] = err != nil
 		if err != nil {
-			if path == from {
-				return err
-			}
+			seen[rel] = true
 			k.Log.Warn("reading session files", "path", path, "error", err)
 			return nil
 		}
+		if k.Staged[path] {
+			return nil
+		}
+		seen[rel] = false
 		target := filepath.Join(to, rel)
-		switch {
-		case d.IsDir():
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				k.Log.Warn("copying session files", "path", target, "error", err)
-				return fs.SkipDir
-			}
-		case d.Type().IsRegular():
-			if err := copyFile(path, target, replace); err != nil {
-				k.Log.Warn("copying session files", "path", path, "error", err)
-			}
+		if d.IsDir() {
+			return k.makeDir(target)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if err := copyFile(path, target, replace); err != nil {
+			k.Log.Warn("copying session files", "path", path, "error", err)
 		}
 		return nil
 	})
@@ -97,40 +103,65 @@ func (k *Kept) copyTree(from, to string, replace bool) map[string]bool {
 	return seen
 }
 
-// copyFile writes src to dst through a temporary file renamed into place, so a sandbox stopped
-// mid-copy leaves the last whole copy. dst keeps src's mode and modification time, which is how the
-// next copy tells it unchanged.
+// makeDir makes the directory target, in place of a file a path held before.
+func (k *Kept) makeDir(target string) error {
+	if info, err := os.Lstat(target); err == nil && !info.IsDir() {
+		_ = os.Remove(target)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		k.Log.Warn("copying session files", "path", target, "error", err)
+		return fs.SkipDir
+	}
+	return nil
+}
+
+// copyFile copies src to dst, keeping src's mode and modification time, which is how the next copy
+// tells dst unchanged.
 func copyFile(src, dst string, replace bool) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
-	if have, err := os.Stat(dst); err == nil {
-		if !replace || (have.Size() == info.Size() && have.ModTime().Equal(info.ModTime())) {
-			return nil
-		}
+	have, err := os.Lstat(dst)
+	if err == nil && !replace {
+		return nil
+	}
+	if err == nil && have.Mode().IsRegular() && have.Size() == info.Size() && have.ModTime().Equal(info.ModTime()) {
+		return nil
+	}
+	if err == nil && have.IsDir() {
+		_ = os.RemoveAll(dst)
 	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	return writeAtomic(dst, in, info.Mode().Perm(), info.ModTime())
+}
+
+// writeAtomic writes r to dst through a temporary file renamed into place, so a sandbox stopped
+// mid-write leaves the last whole file.
+func writeAtomic(dst string, r io.Reader, mode fs.FileMode, mtime time.Time) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".kept-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, in); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	if err := os.Chtimes(tmp.Name(), info.ModTime(), info.ModTime()); err != nil {
+	if err := os.Chtimes(tmp.Name(), mtime, mtime); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), dst)

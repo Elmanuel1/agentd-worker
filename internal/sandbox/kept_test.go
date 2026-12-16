@@ -110,3 +110,55 @@ func TestKeptWithNothingKeptRestoresNothing(t *testing.T) {
 		t.Fatalf("dir = %v, %v, want empty", entries, err)
 	}
 }
+
+func TestKeptLeavesStagedFilesOut(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	staged := filepath.Join(dir, "uploads", "spec.pdf")
+	write(t, staged, "mounted")
+	write(t, filepath.Join(store, "uploads", "spec.pdf"), "kept before")
+	write(t, filepath.Join(dir, "uploads", "notes.txt"), "note")
+	k := &Kept{Dir: dir, Store: store, Staged: map[string]bool{staged: true}, Log: slog.New(slog.DiscardHandler)}
+	k.Sync(context.Background())
+	if _, err := os.Stat(filepath.Join(store, "uploads", "spec.pdf")); !os.IsNotExist(err) {
+		t.Errorf("staged file kept: %v, want it left to staging", err)
+	}
+	if got := read(t, filepath.Join(store, "uploads", "notes.txt")); got != "note" {
+		t.Errorf("notes.txt = %q, want note", got)
+	}
+}
+
+func TestKeptKeepsTheCopyOfADirectoryItCannotRead(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	locked := filepath.Join(dir, "outputs", "locked")
+	write(t, filepath.Join(locked, "a.txt"), "a")
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	k.Sync(context.Background())
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "locked", "a.txt")); got != "a" {
+		t.Errorf("a.txt = %q, want the last copy kept", got)
+	}
+}
+
+func TestKeptFollowsAPathThatChangesKind(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, "outputs", "x"), "file")
+	write(t, filepath.Join(dir, "outputs", "y", "in.txt"), "in")
+	k.Sync(context.Background())
+	if err := os.RemoveAll(filepath.Join(dir, "outputs")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "outputs", "x", "in.txt"), "now a directory")
+	write(t, filepath.Join(dir, "outputs", "y"), "now a file")
+	k.Sync(context.Background())
+	if got := read(t, filepath.Join(store, "outputs", "x", "in.txt")); got != "now a directory" {
+		t.Errorf("x/in.txt = %q", got)
+	}
+	if got := read(t, filepath.Join(store, "outputs", "y")); got != "now a file" {
+		t.Errorf("y = %q", got)
+	}
+}
