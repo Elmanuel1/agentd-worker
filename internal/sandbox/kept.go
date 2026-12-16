@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -24,15 +25,18 @@ type Kept struct {
 	Log    *slog.Logger
 }
 
-// Restore copies the kept files back into Dir. A file already in Dir, such as a mounted file staged
-// again, stays as it is.
+// tempPrefix names the temporary files a copy writes. A copy stopped mid-write leaves one; no copy
+// and no output takes it, and Sync removes it from the store.
+const tempPrefix = ".kept-"
+
+// Restore copies the kept files back into Dir, except at the paths staging wrote.
 func (k *Kept) Restore() {
-	k.copyTree(k.Store, k.Dir, false)
+	k.copyTree(k.Store, k.Dir)
 }
 
 // Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
 func (k *Kept) Sync(context.Context) {
-	seen := k.copyTree(k.Dir, k.Store, true)
+	seen := k.copyTree(k.Dir, k.Store)
 	if seen == nil {
 		return
 	}
@@ -62,9 +66,10 @@ func (k *Kept) Sync(context.Context) {
 }
 
 // copyTree copies the directories and regular files under from to the same paths under to,
-// replacing a file that differs in size or modification time when replace is set. It returns the
-// paths it found under from, true for those it could not read, or nil when from cannot be read.
-func (k *Kept) copyTree(from, to string, replace bool) map[string]bool {
+// replacing a file that differs in size or modification time, and leaves out the staged paths and
+// temporary files. It returns the paths it found under from, true for those it could not read, or
+// nil when from cannot be read.
+func (k *Kept) copyTree(from, to string) map[string]bool {
 	seen := map[string]bool{}
 	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
 		if err != nil && path == from {
@@ -77,18 +82,18 @@ func (k *Kept) copyTree(from, to string, replace bool) map[string]bool {
 			k.Log.Warn("reading session files", "path", path, "error", err)
 			return nil
 		}
-		if k.Staged[path] {
+		target := filepath.Join(to, rel)
+		if k.Staged[path] || k.Staged[target] || strings.HasPrefix(d.Name(), tempPrefix) {
 			return nil
 		}
 		seen[rel] = false
-		target := filepath.Join(to, rel)
 		if d.IsDir() {
 			return k.makeDir(target)
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if err := copyFile(path, target, replace); err != nil {
+		if err := copyFile(path, target); err != nil {
 			k.Log.Warn("copying session files", "path", path, "error", err)
 		}
 		return nil
@@ -117,15 +122,12 @@ func (k *Kept) makeDir(target string) error {
 
 // copyFile copies src to dst, keeping src's mode and modification time, which is how the next copy
 // tells dst unchanged.
-func copyFile(src, dst string, replace bool) error {
+func copyFile(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
 	have, err := os.Lstat(dst)
-	if err == nil && !replace {
-		return nil
-	}
 	if err == nil && have.Mode().IsRegular() && have.Size() == info.Size() && have.ModTime().Equal(info.ModTime()) {
 		return nil
 	}
@@ -146,7 +148,7 @@ func writeAtomic(dst string, r io.Reader, mode fs.FileMode, mtime time.Time) err
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".kept-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), tempPrefix+"*")
 	if err != nil {
 		return err
 	}

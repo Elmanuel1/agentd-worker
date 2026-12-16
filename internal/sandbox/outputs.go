@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -64,7 +65,7 @@ func (o *Outputs) Sync(ctx context.Context) {
 			}
 			return err
 		}
-		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) {
+		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) || strings.HasPrefix(d.Name(), tempPrefix) {
 			return nil
 		}
 		changed = o.syncFile(ctx, path) || changed

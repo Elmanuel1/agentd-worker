@@ -18,10 +18,15 @@ func read(t *testing.T, path string) string {
 	return string(data)
 }
 
-// sandboxFiles is one sandbox's /mnt/session and the session's volume, which outlives it.
-func sandboxFiles(dir, volume string, api *fakeOutputs) (*Kept, *Outputs) {
+// sandboxFiles is one sandbox's /mnt/session, with the files staging wrote, and the session's
+// volume, which outlives it.
+func sandboxFiles(dir, volume string, api *fakeOutputs, staged ...string) (*Kept, *Outputs) {
 	log := slog.New(slog.DiscardHandler)
-	kept := &Kept{Dir: dir, Store: filepath.Join(volume, "session"), Log: log}
+	set := map[string]bool{}
+	for _, rel := range staged {
+		set[filepath.Join(dir, rel)] = true
+	}
+	kept := &Kept{Dir: dir, Store: filepath.Join(volume, "session"), Staged: set, Log: log}
 	outputs := &Outputs{Dir: filepath.Join(dir, "outputs"), State: filepath.Join(volume, "outputs.json"), API: api, Log: log}
 	return kept, outputs
 }
@@ -40,7 +45,7 @@ func TestSessionFilesOutliveAnIdleSandbox(t *testing.T) {
 	if err := os.Chmod(filepath.Join(first, "uploads", "staged.txt"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	kept, outputs := sandboxFiles(first, volume, api)
+	kept, outputs := sandboxFiles(first, volume, api, "uploads/staged.txt")
 	kept.Sync(ctx)
 	outputs.Sync(ctx)
 	saves := slices.Clone(api.log)
@@ -50,7 +55,7 @@ func TestSessionFilesOutliveAnIdleSandbox(t *testing.T) {
 	if err := os.Chmod(filepath.Join(second, "uploads", "staged.txt"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	kept, outputs = sandboxFiles(second, volume, api)
+	kept, outputs = sandboxFiles(second, volume, api, "uploads/staged.txt")
 	kept.Restore()
 	outputs.Sync(ctx)
 
@@ -160,5 +165,52 @@ func TestKeptFollowsAPathThatChangesKind(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(store, "outputs", "y")); got != "now a file" {
 		t.Errorf("y = %q", got)
+	}
+}
+
+func TestKeptRestoreLeavesAStagedFileWhereTheCopyHasADirectory(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	staged := filepath.Join(dir, "uploads", "x")
+	write(t, staged, "mounted")
+	write(t, filepath.Join(store, "uploads", "x", "old.txt"), "old")
+	k := &Kept{Dir: dir, Store: store, Staged: map[string]bool{staged: true}, Log: slog.New(slog.DiscardHandler)}
+	k.Restore()
+	if got := read(t, staged); got != "mounted" {
+		t.Errorf("uploads/x = %q, want the staged file", got)
+	}
+}
+
+// TestKeptTakesNoTemporaryFileAStoppedCopyLeft holds tempPrefix: a temporary file is neither
+// restored nor saved as an output, and Sync clears it from the store.
+func TestKeptTakesNoTemporaryFileAStoppedCopyLeft(t *testing.T) {
+	ctx := context.Background()
+	volume, api := t.TempDir(), &fakeOutputs{}
+	dir := t.TempDir()
+	write(t, filepath.Join(volume, "session", "outputs", ".kept-123"), "half")
+	write(t, filepath.Join(volume, "session", "outputs", "result.json"), "{}")
+	write(t, filepath.Join(dir, "outputs", ".kept-456"), "half")
+	kept, outputs := sandboxFiles(dir, volume, api)
+	kept.Restore()
+	kept.Sync(ctx)
+	outputs.Sync(ctx)
+	if _, err := os.Stat(filepath.Join(dir, "outputs", ".kept-123")); !os.IsNotExist(err) {
+		t.Errorf("temporary file restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(volume, "session", "outputs", ".kept-123")); !os.IsNotExist(err) {
+		t.Errorf("temporary file still in the store: %v", err)
+	}
+	if want := []string{"save result.json file_1"}; !slices.Equal(api.log, want) {
+		t.Errorf("log = %v, want %v", api.log, want)
+	}
+}
+
+func TestKeptRestoreReplacesAFileAStoppedRestoreLeftPartWritten(t *testing.T) {
+	dir, store := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(store, "outputs", "result.json"), `{"whole":true}`)
+	write(t, filepath.Join(dir, "outputs", "result.json"), `{"who`)
+	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	k.Restore()
+	if got := read(t, filepath.Join(dir, "outputs", "result.json")); got != `{"whole":true}` {
+		t.Errorf("result.json = %q, want the kept copy", got)
 	}
 }
