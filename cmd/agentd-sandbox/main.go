@@ -1,8 +1,9 @@
 // agentd-sandbox runs at cma-sandbox-worker's path in agentd's sandbox image (IM-2), because the
 // chart fixes the worker container's command. It waits for the work item, exports the work secret's
 // environment_variables (ant does not), points a cloud session's tools at the relay to its pair
-// proxy (W6), stages a cloud session's files (IM-5), then runs Anthropic's script, which runs ant:
-// in the cloud image as a child, saving the session's outputs; in a self-hosted image in its place.
+// proxy (W6), stages a cloud session's files (IM-5) and restores what its last sandbox left under
+// /mnt/session, then runs Anthropic's script, which runs ant: in the cloud image as a child, saving
+// the session's outputs and keeping /mnt/session on its volume; in a self-hosted image in its place.
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -81,11 +83,21 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	}
 	// agentd is reached directly, never through the session's proxy.
 	api := sandbox.API{Item: item, Client: &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
-	if err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads")); err != nil {
+	staged, err := api.StageFiles(ctx, getenv("AGENTD_UPLOADS_DIR", "/mnt/session/uploads"))
+	if err != nil {
 		return 0, err
 	}
-	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), API: api, Log: log}
-	return sandbox.RunWorker(ctx, worker, args, env.List(), outputs, seconds("AGENTD_OUTPUT_SYNC_SECONDS", 15))
+	// The session's files are kept on its /workspace volume, the one thing the next sandbox of the
+	// session gets back. They are restored after staging, which writes mounted files read-only, and
+	// the staged files are not kept: staging writes them again.
+	keptDir := getenv("AGENTD_KEPT_DIR", "/workspace/.agentd")
+	kept := &sandbox.Kept{Dir: getenv("AGENTD_SESSION_DIR", "/mnt/session"), Store: filepath.Join(keptDir, "session"), Staged: staged, Log: log}
+	kept.Restore()
+	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), State: filepath.Join(keptDir, "outputs.json"), API: api, Log: log}
+	// The copy is made before outputs are saved, so slow uploads cannot use up a stopping sandbox's
+	// grace before it. An output the copy holds older than its record is saved again after a
+	// restart, never skipped.
+	return sandbox.RunWorker(ctx, worker, args, env.List(), seconds("AGENTD_OUTPUT_SYNC_SECONDS", 15), kept, outputs)
 }
 
 // startRelay serves the relay in this process for the session's life, on a loopback port the system

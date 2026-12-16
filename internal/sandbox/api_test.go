@@ -83,7 +83,7 @@ func TestStageFilesWhereLiveMountsThem(t *testing.T) {
 	f := &fakeAgentd{resources: `{"resources":[{"type":"file","file_id":"file_a","mount_path":"/data.csv"},{"type":"file","file_id":"file_b"},{"type":"file","file_id":"file_c","mount_path":"/mnt/session/uploads/in/x.json"},{"type":"memory_store"}]}`}
 	api := newAPI(t, f)
 	uploads := t.TempDir()
-	if err := api.StageFiles(context.Background(), uploads); err != nil {
+	if _, err := api.StageFiles(context.Background(), uploads); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{"data.csv": "content of file_a", "file_b": "content of file_b", "in/x.json": "content of file_c"} {
@@ -102,11 +102,11 @@ func TestStageFilesWhereLiveMountsThem(t *testing.T) {
 
 func TestStageFilesFailsWhole(t *testing.T) {
 	f := &fakeAgentd{resources: `{"resources":[{"type":"file","file_id":"file_a","mount_path":"/../../etc/x"}]}`}
-	if err := newAPI(t, f).StageFiles(context.Background(), t.TempDir()); err == nil {
+	if _, err := newAPI(t, f).StageFiles(context.Background(), t.TempDir()); err == nil {
 		t.Error("a mount path leaving the uploads directory was staged")
 	}
 	f = &fakeAgentd{resources: `{"resources":[{"type":"file","file_id":"file_a"}]}`, failFiles: true}
-	if err := newAPI(t, f).StageFiles(context.Background(), t.TempDir()); err == nil {
+	if _, err := newAPI(t, f).StageFiles(context.Background(), t.TempDir()); err == nil {
 		t.Error("a failed download did not fail staging")
 	}
 }

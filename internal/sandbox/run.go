@@ -10,10 +10,16 @@ import (
 	"time"
 )
 
-// RunWorker runs Anthropic's script as a child with env, so outputs are saved while it runs, every
-// interval, and once more after it exits. SIGTERM and SIGINT reach the script. It returns the
-// script's exit status: its code, or 128 plus the signal that ended it, as a shell reports one.
-func RunWorker(ctx context.Context, worker string, args, env []string, outputs *Outputs, interval time.Duration) (int, error) {
+// Syncer is what RunWorker syncs while the worker runs and once more after it exits.
+type Syncer interface {
+	Sync(ctx context.Context)
+}
+
+// RunWorker runs Anthropic's script as a child with env and syncs each of syncs, in order, every
+// interval while it runs and once more after it exits. SIGTERM and SIGINT reach the script. It
+// returns the script's exit status: its code, or 128 plus the signal that ended it, as a shell
+// reports one.
+func RunWorker(ctx context.Context, worker string, args, env []string, interval time.Duration, syncs ...Syncer) (int, error) {
 	cmd := exec.Command(worker, args...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -27,7 +33,16 @@ func RunWorker(ctx context.Context, worker string, args, env []string, outputs *
 	synced := make(chan struct{})
 	go func() {
 		defer close(synced)
-		outputs.Every(syncCtx, interval)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-syncCtx.Done():
+				return
+			case <-t.C:
+				syncAll(syncCtx, syncs)
+			}
+		}
 	}()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -45,8 +60,14 @@ func RunWorker(ctx context.Context, worker string, args, env []string, outputs *
 	// The last sync outlives the session's context: a stopped session's outputs are still saved.
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
-	outputs.Sync(final)
+	syncAll(final, syncs)
 	return exitStatus(err)
+}
+
+func syncAll(ctx context.Context, syncs []Syncer) {
+	for _, s := range syncs {
+		s.Sync(ctx)
+	}
 }
 
 func exitStatus(err error) (int, error) {

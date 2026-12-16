@@ -1,13 +1,17 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,20 +25,32 @@ const keepMarker = ".keep"
 // exists. A failed upload or delete is logged and tried again at the next sync.
 type Outputs struct {
 	Dir string
-	API interface {
+	// State, when set, is the file that records what has been saved, on a volume the next sandbox
+	// keeps, so an output Kept restores is not saved a second time.
+	State string
+	API   interface {
 		SaveOutput(ctx context.Context, name string, data []byte) (string, error)
 		DeleteOutput(ctx context.Context, fileID string) error
 	}
 	Log *slog.Logger
 
 	mu    sync.Mutex
-	saved map[string]saved // by path
+	saved map[string]saved // by path under Dir
 	stale []string         // ids of replaced outputs still to delete
+	dirty bool             // saved or stale changed since State was last written
+	// inherited are the paths a previous sandbox saved. The first save of one here does not delete
+	// that output: the file may have been restored from a copy older than it.
+	inherited map[string]bool
 }
 
 type saved struct {
-	sum [sha256.Size]byte
-	id  string
+	Sum string `json:"sha256"`
+	ID  string `json:"file_id"`
+}
+
+type outputsState struct {
+	Saved map[string]saved `json:"saved"`
+	Stale []string         `json:"stale"`
 }
 
 // Sync saves each new or changed file and deletes the outputs they replace.
@@ -42,7 +58,7 @@ func (o *Outputs) Sync(ctx context.Context) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.saved == nil {
-		o.saved = map[string]saved{}
+		o.load()
 	}
 	err := filepath.WalkDir(o.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -51,7 +67,7 @@ func (o *Outputs) Sync(ctx context.Context) {
 			}
 			return err
 		}
-		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) {
+		if !d.Type().IsRegular() || path == filepath.Join(o.Dir, keepMarker) || strings.HasPrefix(d.Name(), tempPrefix) {
 			return nil
 		}
 		o.syncFile(ctx, path)
@@ -67,9 +83,52 @@ func (o *Outputs) Sync(ctx context.Context) {
 			left = append(left, id)
 		}
 	}
+	o.dirty = o.dirty || len(left) != len(o.stale)
 	o.stale = left
+	if o.dirty {
+		o.store()
+	}
 }
 
+func (o *Outputs) load() {
+	o.saved = map[string]saved{}
+	if o.State == "" {
+		return
+	}
+	st := outputsState{}
+	data, err := os.ReadFile(o.State)
+	if err == nil {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.Log.Warn("reading saved outputs", "path", o.State, "error", err)
+	}
+	if st.Saved != nil {
+		o.saved = st.Saved
+	}
+	o.stale = st.Stale
+	o.inherited = map[string]bool{}
+	for key := range o.saved {
+		o.inherited[key] = true
+	}
+}
+
+func (o *Outputs) store() {
+	if o.State == "" {
+		return
+	}
+	data, err := json.Marshal(outputsState{Saved: o.saved, Stale: o.stale})
+	if err == nil {
+		err = writeAtomic(o.State, bytes.NewReader(data), 0o644, time.Now())
+	}
+	if err != nil {
+		o.Log.Warn("recording saved outputs", "path", o.State, "error", err)
+		return
+	}
+	o.dirty = false
+}
+
+// syncFile saves path when it is new or changed.
 func (o *Outputs) syncFile(ctx context.Context, path string) {
 	// One read serves both the hash and the upload, so the saved hash is of what was sent.
 	data, err := os.ReadFile(path)
@@ -77,9 +136,11 @@ func (o *Outputs) syncFile(ctx context.Context, path string) {
 		o.Log.Warn("reading output", "path", path, "error", err)
 		return
 	}
-	sum := sha256.Sum256(data)
-	last, had := o.saved[path]
-	if had && last.sum == sum {
+	h := sha256.Sum256(data)
+	sum := hex.EncodeToString(h[:])
+	key, _ := filepath.Rel(o.Dir, path)
+	last, had := o.saved[key]
+	if had && last.Sum == sum {
 		return
 	}
 	id, err := o.API.SaveOutput(ctx, filepath.Base(path), data)
@@ -87,22 +148,10 @@ func (o *Outputs) syncFile(ctx context.Context, path string) {
 		o.Log.Warn("output not saved yet", "path", path, "error", err)
 		return
 	}
-	o.saved[path] = saved{sum: sum, id: id}
-	if had {
-		o.stale = append(o.stale, last.id)
+	o.saved[key] = saved{Sum: sum, ID: id}
+	o.dirty = true
+	if had && !o.inherited[key] {
+		o.stale = append(o.stale, last.ID)
 	}
-}
-
-// Every syncs every interval until ctx ends.
-func (o *Outputs) Every(ctx context.Context, interval time.Duration) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			o.Sync(ctx)
-		}
-	}
+	delete(o.inherited, key)
 }

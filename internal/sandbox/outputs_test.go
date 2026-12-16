@@ -12,9 +12,10 @@ import (
 
 // fakeOutputs records saves and deletes in order, failing them while fail is set.
 type fakeOutputs struct {
-	log  []string
-	n    int
-	fail bool
+	log         []string
+	n           int
+	fail        bool
+	failDeletes bool
 }
 
 func (f *fakeOutputs) SaveOutput(_ context.Context, name string, _ []byte) (string, error) {
@@ -28,7 +29,7 @@ func (f *fakeOutputs) SaveOutput(_ context.Context, name string, _ []byte) (stri
 }
 
 func (f *fakeOutputs) DeleteOutput(_ context.Context, id string) error {
-	if f.fail {
+	if f.fail || f.failDeletes {
 		return errors.New("down")
 	}
 	f.log = append(f.log, "delete "+id)
@@ -85,5 +86,47 @@ func TestOutputsWithNoDirectorySendsNothing(t *testing.T) {
 	o.Sync(context.Background())
 	if len(api.log) != 0 {
 		t.Fatalf("log = %v", api.log)
+	}
+}
+
+// TestOutputsDeletesAReplacedOutputFromTheNextSandbox holds the record's stale ids: a delete that
+// failed in one sandbox is done by the next.
+func TestOutputsDeletesAReplacedOutputFromTheNextSandbox(t *testing.T) {
+	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "outputs.json")
+	api := &fakeOutputs{}
+	first := &Outputs{Dir: dir, State: state, API: api, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, "a.txt"), "one")
+	first.Sync(context.Background())
+	write(t, filepath.Join(dir, "a.txt"), "two")
+	api.failDeletes = true
+	first.Sync(context.Background())
+	api.log, api.failDeletes = nil, false
+	second := &Outputs{Dir: dir, State: state, API: api, Log: slog.New(slog.DiscardHandler)}
+	second.Sync(context.Background())
+	if want := []string{"delete file_1"}; !slices.Equal(api.log, want) {
+		t.Fatalf("log = %v, want %v (no save again, the replaced output deleted)", api.log, want)
+	}
+}
+
+func TestOutputsWritesItsRecordOnceItCan(t *testing.T) {
+	dir, volume := t.TempDir(), t.TempDir()
+	state := filepath.Join(volume, "agentd", "outputs.json")
+	if err := os.Chmod(volume, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(volume, 0o755) })
+	api := &fakeOutputs{}
+	o := &Outputs{Dir: dir, State: state, API: api, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(dir, "a.txt"), "one")
+	o.Sync(context.Background())
+	if err := os.Chmod(volume, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o.Sync(context.Background())
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("record not written once it could be: %v", err)
+	}
+	if want := []string{"save a.txt file_1"}; !slices.Equal(api.log, want) {
+		t.Fatalf("log = %v, want %v", api.log, want)
 	}
 }
