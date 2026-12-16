@@ -115,6 +115,10 @@ func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 		}
 		// A path whose copy fails keeps what to held before, a directory with all under it.
 		seen[rel] = true
+		// A directory never replaces a held file of the copy, nor one inside a held directory.
+		if overwrite && d.IsDir() && have != nil && !have.IsDir() && k.holdsAt(rel) {
+			return fs.SkipDir
+		}
 		if d.IsDir() && k.makeDir(target) != nil {
 			return fs.SkipDir
 		}
