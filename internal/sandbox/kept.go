@@ -29,14 +29,15 @@ type Kept struct {
 // and no output takes it, and Sync removes it from the store.
 const tempPrefix = ".kept-"
 
-// Restore copies the kept files back into Dir, except at the paths staging wrote.
+// Restore copies the kept files back into Dir at the paths Dir does not hold. A path Dir holds,
+// such as a file staging wrote, is newer than its copy and stays as it is.
 func (k *Kept) Restore() {
-	k.copyTree(k.Store, k.Dir)
+	k.copyTree(k.Store, k.Dir, false)
 }
 
 // Sync updates the copy to match Dir: new and changed files are copied and removed ones removed.
 func (k *Kept) Sync(context.Context) {
-	seen := k.copyTree(k.Dir, k.Store)
+	seen := k.copyTree(k.Dir, k.Store, true)
 	if seen == nil {
 		return
 	}
@@ -65,11 +66,11 @@ func (k *Kept) Sync(context.Context) {
 	}
 }
 
-// copyTree copies the directories and regular files under from to the same paths under to,
-// replacing a file that differs in size or modification time, and leaves out the staged paths and
-// temporary files. It returns the paths it found under from, true for those it could not read, or
-// nil when from cannot be read.
-func (k *Kept) copyTree(from, to string) map[string]bool {
+// copyTree copies the directories and regular files under from to the same paths under to, and
+// leaves out the staged paths and temporary files. With overwrite it replaces a path that differs;
+// without, it writes only paths to does not hold. It returns the paths it found under from, true
+// for those it could not read, or nil when from cannot be read.
+func (k *Kept) copyTree(from, to string, overwrite bool) map[string]bool {
 	seen := map[string]bool{}
 	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
 		if err != nil && path == from {
@@ -83,8 +84,12 @@ func (k *Kept) copyTree(from, to string) map[string]bool {
 			return nil
 		}
 		target := filepath.Join(to, rel)
-		if k.Staged[path] || k.Staged[target] || strings.HasPrefix(d.Name(), tempPrefix) {
-			return nil
+		if k.Staged[path] || strings.HasPrefix(d.Name(), tempPrefix) {
+			return skip(d)
+		}
+		have, err := os.Lstat(target)
+		if err == nil && !overwrite && !(have.IsDir() && d.IsDir()) {
+			return skip(d)
 		}
 		seen[rel] = false
 		if d.IsDir() {
@@ -106,6 +111,14 @@ func (k *Kept) copyTree(from, to string) map[string]bool {
 		return nil
 	}
 	return seen
+}
+
+// skip leaves out the entry d, and all under it when it is a directory.
+func skip(d fs.DirEntry) error {
+	if d.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
 }
 
 // makeDir makes the directory target, in place of a file a path held before.

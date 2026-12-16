@@ -204,13 +204,25 @@ func TestKeptTakesNoTemporaryFileAStoppedCopyLeft(t *testing.T) {
 	}
 }
 
-func TestKeptRestoreReplacesAFileAStoppedRestoreLeftPartWritten(t *testing.T) {
+// TestKeptRestoreLeavesWhatDirHolds holds that /mnt/session is newer than its copy: a file there
+// is not reverted, and a staged file under a path the copy holds as a file is not removed.
+func TestKeptRestoreLeavesWhatDirHolds(t *testing.T) {
 	dir, store := t.TempDir(), t.TempDir()
-	write(t, filepath.Join(store, "outputs", "result.json"), `{"whole":true}`)
-	write(t, filepath.Join(dir, "outputs", "result.json"), `{"who`)
-	k := &Kept{Dir: dir, Store: store, Log: slog.New(slog.DiscardHandler)}
+	write(t, filepath.Join(store, "outputs", "result.json"), "older")
+	write(t, filepath.Join(dir, "outputs", "result.json"), "newer work")
+	write(t, filepath.Join(store, "uploads", "x"), "kept file")
+	staged := filepath.Join(dir, "uploads", "x", "a.txt")
+	write(t, staged, "mounted")
+	write(t, filepath.Join(store, "outputs", "other.json"), "kept")
+	k := &Kept{Dir: dir, Store: store, Staged: map[string]bool{staged: true}, Log: slog.New(slog.DiscardHandler)}
 	k.Restore()
-	if got := read(t, filepath.Join(dir, "outputs", "result.json")); got != `{"whole":true}` {
-		t.Errorf("result.json = %q, want the kept copy", got)
+	for path, want := range map[string]string{
+		"outputs/result.json": "newer work",
+		"uploads/x/a.txt":     "mounted",
+		"outputs/other.json":  "kept",
+	} {
+		if got := read(t, filepath.Join(dir, path)); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
 	}
 }
