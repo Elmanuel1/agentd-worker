@@ -55,8 +55,9 @@ func (o *Outputs) Restore(ctx context.Context) error {
 			inherited[rel] = true
 		}
 	}
+	// The first Sync writes the record, after Kept's: written here, before the volume holds the files,
+	// it would keep the next sandbox from restoring them if this one is lost.
 	o.saved, o.inherited, o.dirty = held, inherited, true
-	o.store()
 	if len(held) > 0 {
 		o.Log.Info("saved outputs restored", "files", len(held))
 	}

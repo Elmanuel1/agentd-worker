@@ -106,21 +106,36 @@ func TestOutputsRestoreFailsWhole(t *testing.T) {
 	}
 }
 
-// TestOutputsRestoreRecordsWhatItFetched holds that a start stopped after its restore does not take
-// what it fetched for the agent's own files.
-func TestOutputsRestoreRecordsWhatItFetched(t *testing.T) {
-	ctx, dir, volume := context.Background(), t.TempDir(), t.TempDir()
-	api := &fakeOutputs{held: []Output{{ID: "a", Path: "a.txt"}}, content: map[string]string{"a": "whole"}}
-	_, first := sandboxFiles(dir, volume, api)
-	if err := first.Restore(ctx); err != nil {
+// TestOutputsRestoreRunsAgainUntilTheVolumeHoldsTheFiles holds a sandbox lost between its restore and
+// its first sync: the next one, on the same volume, still gets the files.
+func TestOutputsRestoreRunsAgainUntilTheVolumeHoldsTheFiles(t *testing.T) {
+	ctx, volume := context.Background(), t.TempDir()
+	api := &fakeOutputs{held: []Output{{ID: "a", Path: "u0/a.txt"}}, content: map[string]string{"a": "whole"}}
+	_, lost := sandboxFiles(t.TempDir(), volume, api)
+	if err := lost.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, second := sandboxFiles(dir, volume, api)
-	if err := second.Restore(ctx); err != nil {
+	synced := t.TempDir()
+	kept, outputs := sandboxFiles(synced, volume, api)
+	kept.Restore()
+	if err := outputs.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second.Sync(ctx)
-	if len(api.log) != 0 {
-		t.Fatalf("log = %v, want nothing saved again", api.log)
+	if got := read(t, filepath.Join(synced, "outputs", "u0", "a.txt")); got != "whole" {
+		t.Fatalf("a.txt = %q after a sandbox lost before its first sync", got)
+	}
+	kept.Sync(ctx)
+	outputs.Sync(ctx)
+
+	last := t.TempDir()
+	api.listErr = os.ErrDeadlineExceeded
+	kept, outputs = sandboxFiles(last, volume, api)
+	kept.Restore()
+	if err := outputs.Restore(ctx); err != nil {
+		t.Fatalf("Restore = %v, want no call: the volume holds the files", err)
+	}
+	outputs.Sync(ctx)
+	if got := read(t, filepath.Join(last, "outputs", "u0", "a.txt")); got != "whole" || len(api.log) != 0 {
+		t.Fatalf("a.txt = %q, log = %v, want it from the volume and nothing saved again", got, api.log)
 	}
 }
