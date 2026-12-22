@@ -94,6 +94,10 @@ func run(ctx context.Context, log *slog.Logger, args []string) (int, error) {
 	kept := &sandbox.Kept{Dir: getenv("AGENTD_SESSION_DIR", "/mnt/session"), Store: filepath.Join(keptDir, "session"), Staged: staged, Log: log}
 	kept.Restore()
 	outputs := &sandbox.Outputs{Dir: getenv("AGENTD_OUTPUTS_DIR", "/mnt/session/outputs"), State: filepath.Join(keptDir, "outputs.json"), API: api, Log: log}
+	// A session whose volume was deleted gets its saved outputs back from agentd.
+	if err := outputs.Restore(ctx); err != nil {
+		return 0, err
+	}
 	// The copy is made before outputs are saved, so slow uploads cannot use up a stopping sandbox's
 	// grace before it. An output the copy holds older than its record is saved again after a
 	// restart, never skipped.

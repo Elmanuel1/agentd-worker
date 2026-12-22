@@ -10,21 +10,42 @@ import (
 	"testing"
 )
 
-// fakeOutputs records saves and deletes in order, failing them while fail is set.
+// fakeOutputs records saves and deletes in order, failing them while fail is set, and serves the
+// outputs it holds.
 type fakeOutputs struct {
+	held        []Output // newest first
+	content     map[string]string
+	listErr     error
 	log         []string
 	n           int
 	fail        bool
 	failDeletes bool
 }
 
-func (f *fakeOutputs) SaveOutput(_ context.Context, name string, _ []byte) (string, error) {
+func (f *fakeOutputs) Outputs(context.Context) ([]Output, error) { return f.held, f.listErr }
+
+func (f *fakeOutputs) FetchOutput(_ context.Context, id, target string) error {
+	if f.fail {
+		return errors.New("down")
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(target, []byte(f.content[id]), 0o600)
+}
+
+func (f *fakeOutputs) SaveOutput(_ context.Context, rel string, data []byte) (string, error) {
 	if f.fail {
 		return "", errors.New("down")
 	}
 	f.n++
 	id := "file_" + string(rune('0'+f.n))
-	f.log = append(f.log, "save "+name+" "+id)
+	f.log = append(f.log, "save "+rel+" "+id)
+	f.held = append([]Output{{ID: id, Filename: filepath.Base(rel), Path: rel}}, f.held...)
+	if f.content == nil {
+		f.content = map[string]string{}
+	}
+	f.content[id] = string(data)
 	return id, nil
 }
 
@@ -33,6 +54,7 @@ func (f *fakeOutputs) DeleteOutput(_ context.Context, id string) error {
 		return errors.New("down")
 	}
 	f.log = append(f.log, "delete "+id)
+	f.held = slices.DeleteFunc(f.held, func(o Output) bool { return o.ID == id })
 	return nil
 }
 
@@ -57,7 +79,7 @@ func TestOutputsKeepsOnePerPathTheLatest(t *testing.T) {
 	o.Sync(context.Background()) // nothing changed: nothing sent
 	write(t, filepath.Join(dir, "a.txt"), "two")
 	o.Sync(context.Background())
-	want := []string{"save a.txt file_1", "save b.txt file_2", "save a.txt file_3", "delete file_1"}
+	want := []string{"save a.txt file_1", "save sub/b.txt file_2", "save a.txt file_3", "delete file_1"}
 	if !slices.Equal(api.log, want) {
 		t.Fatalf("log = %v, want %v (the new a.txt saved before the old one is deleted, .keep never)", api.log, want)
 	}

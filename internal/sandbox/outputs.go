@@ -29,7 +29,9 @@ type Outputs struct {
 	// keeps, so an output Kept restores is not saved a second time.
 	State string
 	API   interface {
-		SaveOutput(ctx context.Context, name string, data []byte) (string, error)
+		Outputs(ctx context.Context) ([]Output, error)
+		FetchOutput(ctx context.Context, fileID, target string) error
+		SaveOutput(ctx context.Context, rel string, data []byte) (string, error)
 		DeleteOutput(ctx context.Context, fileID string) error
 	}
 	Log *slog.Logger
@@ -143,7 +145,7 @@ func (o *Outputs) syncFile(ctx context.Context, path string) {
 	if had && last.Sum == sum {
 		return
 	}
-	id, err := o.API.SaveOutput(ctx, filepath.Base(path), data)
+	id, err := o.API.SaveOutput(ctx, filepath.ToSlash(key), data)
 	if err != nil {
 		o.Log.Warn("output not saved yet", "path", path, "error", err)
 		return

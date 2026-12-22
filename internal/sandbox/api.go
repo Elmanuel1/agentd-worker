@@ -1,12 +1,10 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,6 +26,14 @@ type API struct {
 	Client *http.Client
 }
 
+// statusError is agentd's answer to a call it did not serve.
+type statusError struct {
+	call, status string
+	code         int
+}
+
+func (e *statusError) Error() string { return e.call + ": " + e.status }
+
 func (a API) do(ctx context.Context, method, path, beta, contentType string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, a.Item.BaseURL+path, body)
 	if err != nil {
@@ -45,7 +51,7 @@ func (a API) do(ctx context.Context, method, path, beta, contentType string, bod
 	}
 	if resp.StatusCode/100 != 2 {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%s %s: %s", method, path, resp.Status)
+		return nil, &statusError{call: method + " " + path, status: resp.Status, code: resp.StatusCode}
 	}
 	return resp, nil
 }
@@ -99,7 +105,7 @@ func (a API) StageFiles(ctx context.Context, uploads string) (map[string]bool, e
 		if !strings.HasPrefix(target, filepath.Clean(uploads)+string(filepath.Separator)) {
 			return nil, fmt.Errorf("not staging %s: %s leaves the uploads directory", m.FileID, m.MountPath)
 		}
-		if err := a.download(ctx, m.FileID, target); err != nil {
+		if err := a.download(ctx, m.FileID, target, 0o444); err != nil {
 			return nil, err
 		}
 		staged[target] = true
@@ -107,7 +113,7 @@ func (a API) StageFiles(ctx context.Context, uploads string) (map[string]bool, e
 	return staged, nil
 }
 
-func (a API) download(ctx context.Context, fileID, target string) error {
+func (a API) download(ctx context.Context, fileID, target string, mode os.FileMode) error {
 	resp, err := a.do(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(fileID)+"/content", betaFiles, "", nil)
 	if err != nil {
 		return err
@@ -116,7 +122,7 @@ func (a API) download(ctx context.Context, fileID, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o444)
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -125,42 +131,4 @@ func (a API) download(ctx context.Context, fileID, target string) error {
 		return err
 	}
 	return f.Close()
-}
-
-// SaveOutput uploads data under name as the session's output and returns its id. agentd scopes
-// a work token's upload to its session and keeps the base name (FO-2).
-func (a API) SaveOutput(ctx context.Context, name string, data []byte) (string, error) {
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", name)
-	if err != nil {
-		return "", err
-	}
-	if _, err := part.Write(data); err != nil {
-		return "", err
-	}
-	if err := w.Close(); err != nil {
-		return "", err
-	}
-	resp, err := a.do(ctx, http.MethodPost, "/v1/files", betaFiles, w.FormDataContentType(), &body)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	var file struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&file); err != nil || file.ID == "" {
-		return "", fmt.Errorf("saving %s: the answer names no file id", name)
-	}
-	return file.ID, nil
-}
-
-// DeleteOutput deletes one of the session's outputs; a session token may delete only its own.
-func (a API) DeleteOutput(ctx context.Context, fileID string) error {
-	resp, err := a.do(ctx, http.MethodDelete, "/v1/files/"+url.PathEscape(fileID), betaFiles, "", nil)
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
 }
