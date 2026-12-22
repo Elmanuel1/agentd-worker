@@ -13,7 +13,8 @@ import (
 
 // Restore downloads the session's saved outputs into Dir when the volume holds no record of them:
 // a new session's volume, which has none, or one made after the session's last volume was deleted.
-// A path Dir already holds stays as it is and is saved again. Any failure fails the whole, as
+// A path Dir already holds stays as it is and is saved again. Restore deletes no output: an older
+// one of a path may be newer work than the volume's last copy (see inherited). Any failure fails the whole, as
 // staging does: an agent that finds only some of its files would work from those.
 func (o *Outputs) Restore(ctx context.Context) error {
 	o.mu.Lock()
@@ -29,8 +30,7 @@ func (o *Outputs) Restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	held := map[string]saved{}
-	var stale []string
+	held, inherited := map[string]saved{}, map[string]bool{}
 	// Newest first, so the first of a path is its latest.
 	for _, out := range outputs {
 		rel := out.Path
@@ -43,10 +43,6 @@ func (o *Outputs) Restore(ctx context.Context) error {
 			continue
 		}
 		if _, ok := held[rel]; ok {
-			// Two outputs saved without a path may be two files that share a name.
-			if out.Path != "" {
-				stale = append(stale, out.ID)
-			}
 			continue
 		}
 		sum, err := o.fetch(ctx, out.ID, filepath.Join(o.Dir, rel))
@@ -54,8 +50,13 @@ func (o *Outputs) Restore(ctx context.Context) error {
 			return fmt.Errorf("restoring %s: %w", rel, err)
 		}
 		held[rel] = saved{Sum: sum, ID: out.ID}
+		// Without a path it may be another directory's file, so it too outlives its replacement.
+		if sum == "" || out.Path == "" {
+			inherited[rel] = true
+		}
 	}
-	o.saved, o.stale, o.dirty = held, stale, true
+	o.saved, o.inherited, o.dirty = held, inherited, true
+	o.store()
 	if len(held) > 0 {
 		o.Log.Info("saved outputs restored", "files", len(held))
 	}

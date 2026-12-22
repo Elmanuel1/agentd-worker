@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,5 +54,21 @@ func TestFetchedOutputIsTheAgentsToChange(t *testing.T) {
 	}
 	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("mode = %v, %v", info, err)
+	}
+}
+
+func TestACutDownloadLeavesNoFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		fmt.Fprint(w, "part")
+	}))
+	t.Cleanup(srv.Close)
+	api := API{Item: WorkItem{BaseURL: srv.URL, Token: testToken(t)}, Client: srv.Client()}
+	target := filepath.Join(t.TempDir(), "r.json")
+	if err := api.FetchOutput(context.Background(), "file_1", target); err == nil {
+		t.Error("a cut download did not fail")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("a cut download left a file: %v", err)
 	}
 }

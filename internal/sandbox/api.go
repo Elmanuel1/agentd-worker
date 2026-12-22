@@ -105,7 +105,7 @@ func (a API) StageFiles(ctx context.Context, uploads string) (map[string]bool, e
 		if !strings.HasPrefix(target, filepath.Clean(uploads)+string(filepath.Separator)) {
 			return nil, fmt.Errorf("not staging %s: %s leaves the uploads directory", m.FileID, m.MountPath)
 		}
-		if err := a.download(ctx, m.FileID, target, 0o444); err != nil {
+		if err := a.download(ctx, m.FileID, target); err != nil {
 			return nil, err
 		}
 		staged[target] = true
@@ -113,7 +113,7 @@ func (a API) StageFiles(ctx context.Context, uploads string) (map[string]bool, e
 	return staged, nil
 }
 
-func (a API) download(ctx context.Context, fileID, target string, mode os.FileMode) error {
+func (a API) download(ctx context.Context, fileID, target string) error {
 	resp, err := a.do(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(fileID)+"/content", betaFiles, "", nil)
 	if err != nil {
 		return err
@@ -122,7 +122,7 @@ func (a API) download(ctx context.Context, fileID, target string, mode os.FileMo
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o444)
 	if err != nil {
 		return err
 	}

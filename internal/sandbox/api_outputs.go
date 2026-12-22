@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"time"
 )
 
 // Output is one of the session's saved outputs. Path is where under the outputs directory it was
@@ -59,9 +60,15 @@ func (a API) Outputs(ctx context.Context) ([]Output, error) {
 	}
 }
 
-// FetchOutput downloads one of the session's outputs to target, which the agent may change.
+// FetchOutput downloads one of the session's outputs to target, which the agent may change. A
+// download cut short leaves no file, which the next start would take for the agent's own.
 func (a API) FetchOutput(ctx context.Context, fileID, target string) error {
-	return a.download(ctx, fileID, target, 0o644)
+	resp, err := a.do(ctx, http.MethodGet, "/v1/files/"+url.PathEscape(fileID)+"/content", betaFiles, "", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return writeAtomic(target, resp.Body, 0o644, time.Now())
 }
 
 // SaveOutput uploads data as the session's output, written at rel under the outputs directory, and

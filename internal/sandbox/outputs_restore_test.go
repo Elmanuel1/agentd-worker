@@ -62,23 +62,28 @@ func TestOutputsRestoreTakesTheLatestOfEachPath(t *testing.T) {
 		}
 	}
 	outputs.Sync(ctx)
-	if want := []string{"delete old"}; !slices.Equal(api.log, want) {
-		t.Fatalf("log = %v, want %v (two without a path may be two files)", api.log, want)
+	if len(api.log) != 0 {
+		t.Fatalf("log = %v, want no output saved or deleted", api.log)
+	}
+	write(t, filepath.Join(dir, "outputs", "d.json"), "changed")
+	outputs.Sync(ctx)
+	if want := []string{"save d.json file_1"}; !slices.Equal(api.log, want) {
+		t.Fatalf("log = %v, want %v (one saved without a path may be another directory's)", api.log, want)
 	}
 }
 
 // TestOutputsRestoreLeavesTheVolumesFiles holds that the volume wins: its record means nothing is
-// fetched, and without one a file it gave back is saved in place of the output.
+// fetched, and without one a file it gave back is saved beside the output, which may be newer.
 func TestOutputsRestoreLeavesTheVolumesFiles(t *testing.T) {
 	ctx, dir, volume := context.Background(), t.TempDir(), t.TempDir()
-	api := &fakeOutputs{held: []Output{{ID: "saved", Path: "a.txt"}}, content: map[string]string{"saved": "older"}}
-	write(t, filepath.Join(dir, "outputs", "a.txt"), "newer")
+	api := &fakeOutputs{held: []Output{{ID: "saved", Path: "a.txt"}}, content: map[string]string{"saved": "agentd's"}}
+	write(t, filepath.Join(dir, "outputs", "a.txt"), "the volume's")
 	_, outputs := sandboxFiles(dir, volume, api)
 	if err := outputs.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	outputs.Sync(ctx)
-	if want := []string{"save a.txt file_1", "delete saved"}; !slices.Equal(api.log, want) {
+	if want := []string{"save a.txt file_1"}; !slices.Equal(api.log, want) {
 		t.Fatalf("log = %v, want %v", api.log, want)
 	}
 	_, outputs = sandboxFiles(t.TempDir(), volume, api)
@@ -98,5 +103,24 @@ func TestOutputsRestoreFailsWhole(t *testing.T) {
 	api.listErr = errNoOutputsList
 	if err := outputs.Restore(ctx); err != nil {
 		t.Errorf("Restore = %v, want an agentd without the list to start the session", err)
+	}
+}
+
+// TestOutputsRestoreRecordsWhatItFetched holds that a start stopped after its restore does not take
+// what it fetched for the agent's own files.
+func TestOutputsRestoreRecordsWhatItFetched(t *testing.T) {
+	ctx, dir, volume := context.Background(), t.TempDir(), t.TempDir()
+	api := &fakeOutputs{held: []Output{{ID: "a", Path: "a.txt"}}, content: map[string]string{"a": "whole"}}
+	_, first := sandboxFiles(dir, volume, api)
+	if err := first.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, second := sandboxFiles(dir, volume, api)
+	if err := second.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second.Sync(ctx)
+	if len(api.log) != 0 {
+		t.Fatalf("log = %v, want nothing saved again", api.log)
 	}
 }
