@@ -43,6 +43,8 @@ func (a *agentd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"resources":[{"type":"file","file_id":"file_in","mount_path":"/blocks.json"}]}`)
 	case r.URL.Path == "/v1/files/file_in/content":
 		fmt.Fprint(w, "blocks")
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/files":
+		fmt.Fprint(w, `{"data":[{"id":"file_in","filename":"sheet.json","path":"u0/sheet.json","scope":{"type":"session","id":"sesn_1"}}],"has_more":false}`)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/files":
 		_, h, _ := r.FormFile("file")
 		a.uploads = append(a.uploads, h.Filename)
@@ -101,7 +103,7 @@ func setup(t *testing.T, proxy string, extra ...string) (dir string, api *agentd
 	for k, v := range map[string]string{
 		"CMA_SHARED_DIR": filepath.Join(dir, "run"), "AGENTD_CLOUD": "1", "AGENTD_ANTHROPIC_WORKER": os.Args[0],
 		"AGENTD_UPLOADS_DIR": filepath.Join(dir, "uploads"), "AGENTD_OUTPUTS_DIR": filepath.Join(dir, "outputs"),
-		"AGENTD_PROXY_CA": filepath.Join(dir, "none.crt"), "AGENTD_PROXY_WAIT_SECONDS": "2", "HELPER_OUT": dir,
+		"AGENTD_PROXY_CA": filepath.Join(dir, "none.crt"), "AGENTD_PROXY_WAIT_SECONDS": "2", "HELPER_OUT": dir, "AGENTD_KEPT_DIR": filepath.Join(dir, "kept"), "AGENTD_SESSION_DIR": filepath.Join(dir, "session"),
 		"KUBERNETES_SERVICE_HOST": "",
 	} {
 		t.Setenv(k, v)
@@ -131,6 +133,9 @@ func TestRunsACloudSessionThroughTheRelay(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, "uploads", "blocks.json")); err != nil || string(got) != "blocks" {
 		t.Errorf("staged blocks.json = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "outputs", "u0", "sheet.json")); err != nil || string(got) != "blocks" {
+		t.Errorf("restored sheet.json = %q, %v", got, err)
 	}
 	if len(api.uploads) != 1 || api.uploads[0] != "result.json" {
 		t.Errorf("outputs saved = %v, want result.json", api.uploads)

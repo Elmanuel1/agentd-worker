@@ -65,7 +65,7 @@ func TestSessionFilesOutliveAnIdleSandbox(t *testing.T) {
 	}
 	write(t, filepath.Join(second, "outputs", "u0", "result.json"), `{"name":"y"}`)
 	outputs.Sync(ctx)
-	if want := append(saves, "save result.json file_3"); !slices.Equal(api.log, want) {
+	if want := append(saves, "save u0/result.json file_3"); !slices.Equal(api.log, want) {
 		t.Fatalf("log = %v, want %v (saved again, the output a previous sandbox saved kept)", api.log, want)
 	}
 }

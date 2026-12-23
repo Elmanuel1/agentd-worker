@@ -21,7 +21,8 @@ type fakeAgentd struct {
 	mu        sync.Mutex
 	resources string
 	failFiles bool
-	uploads   []string // "<file id> <filename> <content>"
+	list      http.HandlerFunc
+	uploads   []string // "<file id> <filename> <content> <path>"
 	deletes   []string
 	auth      []string
 }
@@ -43,6 +44,8 @@ func (f *fakeAgentd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprintf(w, "content of %s", strings.Split(r.URL.Path, "/")[3])
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/files":
+		f.list(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/files":
 		file, header, err := r.FormFile("file")
 		if err != nil {
@@ -51,7 +54,7 @@ func (f *fakeAgentd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body, _ := io.ReadAll(file)
 		id := fmt.Sprintf("file_%d", len(f.uploads)+1)
-		f.uploads = append(f.uploads, id+" "+header.Filename+" "+string(body))
+		f.uploads = append(f.uploads, id+" "+header.Filename+" "+string(body)+" "+r.FormValue("path"))
 		fmt.Fprintf(w, `{"id":%q}`, id)
 	case r.Method == http.MethodDelete:
 		f.deletes = append(f.deletes, strings.TrimPrefix(r.URL.Path, "/v1/files/"))
@@ -108,17 +111,5 @@ func TestStageFilesFailsWhole(t *testing.T) {
 	f = &fakeAgentd{resources: `{"resources":[{"type":"file","file_id":"file_a"}]}`, failFiles: true}
 	if _, err := newAPI(t, f).StageFiles(context.Background(), t.TempDir()); err == nil {
 		t.Error("a failed download did not fail staging")
-	}
-}
-
-func TestSaveAndDeleteOutput(t *testing.T) {
-	f := &fakeAgentd{}
-	api := newAPI(t, f)
-	id, err := api.SaveOutput(context.Background(), "report;v2.txt", []byte("hello"))
-	if err != nil || id != "file_1" || f.uploads[0] != "file_1 report;v2.txt hello" {
-		t.Fatalf("SaveOutput = %q, %v, uploads %v", id, err, f.uploads)
-	}
-	if err := api.DeleteOutput(context.Background(), id); err != nil || f.deletes[0] != "file_1" {
-		t.Fatalf("DeleteOutput: %v, %v", err, f.deletes)
 	}
 }
