@@ -15,7 +15,7 @@ TOOLSET = [{"type": "agent_toolset_20260401", "default_config": {"permission_pol
 
 def start(client: anthropic.Anthropic, environment, name: str):
     env, _ = environment
-    agent = client.beta.agents.create(name=name, model=MODEL, tools=TOOLSET)
+    agent = client.beta.agents.create(name=name, system=name, model=MODEL, tools=TOOLSET)
     session = client.beta.sessions.create(agent=agent.id, environment_id=env.id)
     client.beta.sessions.events.send(session.id, events=[{"type": "user.message", "content": [{"type": "text", "text": "go"}]}])
     return session
